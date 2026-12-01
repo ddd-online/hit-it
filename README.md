@@ -7,12 +7,12 @@
 
 项目不负责资金分配、仓位管理或账户下单。所有报告均不构成投资建议。
 
-当前版本：1.7.2 · [查看发布记录](https://github.com/ddd-online/hit-it/releases)
+当前版本：1.7.3 · [查看发布记录](https://github.com/ddd-online/hit-it/releases)
 
 ## 能力边界
 
 - 打板名单只处理当日已经涨停后的 `1→2`、`2→3`；三板及以上、跌停反核不进入打板名单。
-- 第二梯队名单只从 `core AND (ladder OR D>=30%)` 的同一精确题材中，选择执行时点涨幅 0%–2%、开盘涨跌幅绝对值不超过 1%、仍未涨停且可成交的沪深主板成分股；`D` 使用完整同源成分股并计入平盘。
+- 第二梯队名单只从 `core AND (ladder OR D>=30%)` 的同一精确题材中，选择执行时点涨幅 0%–3%、开盘涨跌幅绝对值不超过 1%、仍未涨停且可成交的沪深主板成分股；`D` 使用完整同源成分股并计入平盘。
 - 单股持仓审视只支持沪深主板，不要求当日涨停；可检查价格承接、量能、筹码、题材、消息和市场环境。
 - 默认最多保留 3 个题材，一个题材最多进入一只可打板候选。
 - 打板名单状态为“可打板 / 排除”；第二梯队状态为“第二梯队候选 / 排除”；单股持仓结论为“继续持有 / 条件持有 / 不继续持有”。
@@ -106,7 +106,7 @@ python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --compact
 python D:\github\hit-it\limit-hit\scripts\fetch_sector_boards.py --type concept --search 机器人 人工智能 --top 20 --json
 ```
 
-4. 下钻板块成分股。第二梯队使用 `--second-line` 窄池，只深查 T 涨幅 0%–2%、开盘差绝对值不超过 1% 的主板股票；扩散统计仍扫描完整成分股：
+4. 下钻板块成分股。第二梯队使用 `--second-line` 窄池，只深查 T 涨幅 0%–3%、开盘差绝对值不超过 1% 的主板股票；扩散统计仍扫描完整成分股：
 
 ```powershell
 python D:\github\hit-it\limit-hit\scripts\fetch_sector_leaders.py --board BK1145 --top 300 --json --second-line

@@ -14,7 +14,7 @@
 输出: 指定板块（BK 代码）的成分股行情榜——按所选排序返回 Top N 展示行，含现价、当日涨跌幅、
 近5日/近10日累计涨跌幅、换手、量比、成交额、振幅、PE、流通/总市值、主力净流入、行业，
 并标注“涨停≈”；扩散统计扫描完整成分股，`--top` 只限制展示。表头附板块当日/近5日/近10日涨幅、
-领涨股与涨跌家数。--second-line 只展示沪深主板、T 涨幅 0%–2%、开盘差绝对值≤1% 的窄池，
+领涨股与涨跌家数。--second-line 只展示沪深主板、T 涨幅 0%–3%、开盘差绝对值≤1% 的窄池，
 扩散统计仍使用完整成分股。--compact 只输出完整扩散摘要与涨幅前 10 名，不产生缓存文件。
 
 数据源: 东方财富板块行情中心（push2 clist，fs=b:BKxxxx）优先；该接口不可用时自动切换备用源——
@@ -89,7 +89,7 @@ FALLBACK_ENRICH_CAP = 60    # 备用源下默认只给展示行补 5日/10日/�
 FALLBACK_ENRICH_MAX = 400   # 按 5日/10日/资金排序时需要全量补数，上限保护
 FALLBACK_WORKERS = 8
 SECOND_LINE_MIN_CHANGE_PCT = 0.0
-SECOND_LINE_MAX_CHANGE_PCT = 2.0
+SECOND_LINE_MAX_CHANGE_PCT = 3.0
 SECOND_LINE_MAX_ABS_OPEN_GAP_PCT = 1.0
 MAINBOARD_PREFIXES = ("600", "601", "603", "605", "000", "001", "002", "003")
 
@@ -209,7 +209,7 @@ def calc_open_gap_pct(open_price, prev_close):
 
 
 def passes_second_line_filter(row):
-    """核心题材的低位初筛：主板、未涨停，T 涨幅 0–2%，开盘差绝对值不超过 1%。"""
+    """核心题材的低位初筛：主板、未涨停，T 涨幅 0–3%，开盘差绝对值不超过 1%。"""
     code = str(row.get("code") or "")
     name = str(row.get("name") or "")
     change_pct = to_float(row.get("change_pct"))
@@ -864,7 +864,7 @@ def main():
                     help="最高流通市值（亿）过滤，如 200（默认不过滤）")
     ap.add_argument(
         "--second-line", action="store_true",
-        help="第二梯队窄池：沪深主板、T 涨幅 0%%–2%%、开盘差绝对值≤1%%，并排除涨停/炸板/跌停")
+        help="第二梯队窄池：沪深主板、T 涨幅 0%%–3%%、开盘差绝对值≤1%%，并排除涨停/炸板/跌停")
     ap.add_argument("--include-st", action="store_true", help="不剔除名称含 ST 的股票")
     ap.add_argument("--source", choices=sorted(SOURCE_ORDER), default="auto",
                     help="数据源：auto 先东财、不可用切 F10 备用源（默认）；可强制 eastmoney / f10")
@@ -921,7 +921,7 @@ def main():
                         "显示榜按过滤条件筛选；扩散统计仍使用完整成分股")
                 if args.second_line:
                     missing_cols.append(
-                        "第二梯队窄池：沪深主板、T 涨幅 0%–2%、开盘差绝对值≤1%，已排除涨停/炸板/跌停")
+                        "第二梯队窄池：沪深主板、T 涨幅 0%–3%、开盘差绝对值≤1%，已排除涨停/炸板/跌停")
                 limitation = ("口径：东方财富板块/行情公开接口（push2 clist / ulist.np）；"
                               + "；".join(missing_cols)) if missing_cols else None
                 if quote_time is None:
@@ -989,7 +989,7 @@ def main():
         args.min_turnover, args.max_turnover, args.min_gain, args.max_gain,
         args.min_float_cap, args.max_float_cap, args.include_st)
     if args.second_line:
-        filter_text = ("第二梯队窄池（沪深主板、T 涨幅 0%–2%、"
+        filter_text = ("第二梯队窄池（沪深主板、T 涨幅 0%–3%、"
                        "开盘差绝对值≤1%）；" + filter_text)
     print(render_text(board, rows, args.sort, args.top, quote_time,
                       filter_text,

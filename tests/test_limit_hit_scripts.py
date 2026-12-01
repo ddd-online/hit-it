@@ -118,9 +118,9 @@ class SelfContainedScriptsTest(unittest.TestCase):
         rows = [
             {"code": "sh600001", "name": "甲", "change_pct": 0.0,
              "open_gap_pct": -1.0},
-            {"code": "sz000002", "name": "乙", "change_pct": 2.0,
+            {"code": "sz000002", "name": "乙", "change_pct": 3.0,
              "open_gap_pct": 1.0},
-            {"code": "sh600003", "name": "丙", "change_pct": 2.01,
+            {"code": "sh600003", "name": "丙", "change_pct": 3.01,
              "open_gap_pct": 0.0},
             {"code": "sh600004", "name": "丁", "change_pct": -0.1,
              "open_gap_pct": 0.0},

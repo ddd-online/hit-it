@@ -42,7 +42,7 @@ class RuleConstantsTest(unittest.TestCase):
                 },
                 "second_line": {
                     "admission": "strict",
-                    "current_gain_pct": [0.0, 2.0],
+                    "current_gain_pct": [0.0, 3.0],
                     "max_abs_open_gap_pct": 1.0,
                     "retreat_cap": "exclude",
                     "collapse_cap": "exclude",
