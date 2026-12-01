@@ -42,8 +42,10 @@ class RuleConstantsTest(unittest.TestCase):
                 },
                 "second_line": {
                     "admission": "strict",
-                    "retreat_cap": "watch_only",
-                    "collapse_cap": "watch_only",
+                    "current_gain_pct": [0.0, 2.0],
+                    "max_abs_open_gap_pct": 1.0,
+                    "retreat_cap": "exclude",
+                    "collapse_cap": "exclude",
                 },
                 "theme_score": {
                     "missing_dimension": "exact_only",
@@ -133,7 +135,7 @@ class MarketGateTest(unittest.TestCase):
         self.assertEqual(gate["action"], "max_one")
         self.assertEqual(gate["max_picks"], 1)
 
-    def test_leader_collapse_remains_observe_only(self):
+    def test_leader_collapse_excludes_candidates(self):
         module = load_module()
         fixture = weak_market_fixture()
         fixture["market"]["dt_count"] = 5
@@ -142,7 +144,10 @@ class MarketGateTest(unittest.TestCase):
         gate = module.evaluate_market_gate(**fixture)
 
         self.assertTrue(gate["leader_collapse"])
-        self.assertEqual(gate["action"], "observe_only")
+        self.assertEqual(gate["action"], "no_trade")
+        self.assertEqual(gate["max_picks"], 0)
+        self.assertIsNone(module.minimum_candidate_score(
+            theme_score=90, mode="one_to_two", market_gate=gate))
 
     def test_retreat_produces_no_trade(self):
         module = load_module()

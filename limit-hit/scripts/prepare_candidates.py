@@ -43,8 +43,10 @@ RULES = {
     },
     "second_line": {
         "admission": "strict",
-        "retreat_cap": "watch_only",
-        "collapse_cap": "watch_only",
+        "current_gain_pct": [0.0, 2.0],
+        "max_abs_open_gap_pct": 1.0,
+        "retreat_cap": "exclude",
+        "collapse_cap": "exclude",
     },
     "theme_score": {
         "missing_dimension": "exact_only",
@@ -875,7 +877,7 @@ def evaluate_market_gate(market, promotion_rate_pct, yesterday_open,
     )
 
     if leader_collapse:
-        state, action, max_picks = "崩塌", "observe_only", 0
+        state, action, max_picks = "崩塌", "no_trade", 0
     elif missing_counts:
         state, action, max_picks = "数据未获取", "no_conclusion", 0
     elif opening_unmatched:
@@ -903,7 +905,7 @@ def evaluate_market_gate(market, promotion_rate_pct, yesterday_open,
         "break_rate_pct": break_rate,
         "promotion_rate_pct": promotion,
         "promotion_sample_time": promotion_sample_time,
-        "veto": action in ("no_trade", "observe_only", "no_conclusion"),
+        "veto": action in ("no_trade", "no_conclusion"),
         "max_picks": max_picks,
         "weak_market_gate": copy.deepcopy(RULES["weak_market_gate"]),
     }
@@ -917,7 +919,7 @@ def minimum_candidate_score(theme_score, mode, market_gate):
     }
     if mode not in mode_gate:
         raise ValueError("未知候选模式：{}".format(mode))
-    if market_gate["action"] in ("no_trade", "observe_only", "no_conclusion"):
+    if market_gate["action"] in ("no_trade", "no_conclusion"):
         return None
     if market_gate["state"] == "退潮待确认":
         return 85

@@ -41,6 +41,15 @@ class SelfContainedScriptsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIsNone(pattern.search(path.read_text(encoding="utf-8")))
 
+    def test_limit_hit_outputs_only_candidate_or_excluded(self):
+        paths = [
+            ROOT / "limit-hit" / "SKILL.md",
+            *sorted((ROOT / "limit-hit" / "references").glob("*.md")),
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertNotIn("只观察", path.read_text(encoding="utf-8"))
+
     def test_open_url_uses_direct_opener_only(self):
         response = object()
         with mock.patch.object(
@@ -104,6 +113,55 @@ class SelfContainedScriptsTest(unittest.TestCase):
         self.assertEqual(diffusion["excluded_suspended"], 1)
         self.assertEqual(diffusion["excluded_unquoted"], 1)
         self.assertEqual(diffusion["rate_pct"], 25.0)
+
+    def test_second_line_filter_keeps_only_low_stable_mainboard_rows(self):
+        rows = [
+            {"code": "sh600001", "name": "甲", "change_pct": 0.0,
+             "open_gap_pct": -1.0},
+            {"code": "sz000002", "name": "乙", "change_pct": 2.0,
+             "open_gap_pct": 1.0},
+            {"code": "sh600003", "name": "丙", "change_pct": 2.01,
+             "open_gap_pct": 0.0},
+            {"code": "sh600004", "name": "丁", "change_pct": -0.1,
+             "open_gap_pct": 0.0},
+            {"code": "sh600005", "name": "戊", "change_pct": 1.0,
+             "open_gap_pct": 1.01},
+            {"code": "sz300001", "name": "己", "change_pct": 1.0,
+             "open_gap_pct": 0.0},
+            {"code": "sh600007", "name": "庚", "change_pct": 1.0,
+             "open_gap_pct": 0.0, "limit_up": True},
+            {"code": "sh600008", "name": "*ST测试", "change_pct": 1.0,
+             "open_gap_pct": 0.0},
+            {"code": "sh600009", "name": "辛", "change_pct": 1.0,
+             "open_gap_pct": None},
+            {"code": "sh600010", "name": "壬", "change_pct": 1.0,
+             "open_gap_pct": 0.0, "limit_up_touched": True},
+            {"code": "sh600011", "name": "癸", "change_pct": -10.0,
+             "open_gap_pct": 0.0, "limit_down": True},
+        ]
+
+        selected = [
+            row["code"] for row in rows
+            if LEADERS.passes_second_line_filter(row)
+        ]
+
+        self.assertEqual(selected, ["sh600001", "sz000002"])
+
+    def test_normalized_sector_row_includes_open_gap(self):
+        raw = {
+            "f2": 10.1,
+            "f3": 1.0,
+            "f12": "600001",
+            "f13": "1",
+            "f14": "测试股份",
+            "f17": 10.0,
+            "f18": 10.0,
+        }
+
+        rows = LEADERS.normalize_rows(
+            [raw], 0, 0, 0, 0, 0, 0, False)
+
+        self.assertEqual(rows[0]["open_gap_pct"], 0.0)
 
     def test_st_component_uses_five_percent_limit_threshold(self):
         self.assertTrue(LEADERS.is_limit_up_touched(

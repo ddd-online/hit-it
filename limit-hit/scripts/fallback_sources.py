@@ -143,6 +143,7 @@ def parse_tencent_quote(code, body):
         "name": f[1],
         "price": to_float(f[3]),
         "prev_close": to_float(f[4]),
+        "open": to_float(f[5]),
         "change_pct": to_float(f[32]),
         "high": to_float(f[33]),
         "low": to_float(f[34]),

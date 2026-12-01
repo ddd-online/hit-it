@@ -7,13 +7,15 @@
                                      [--min-turnover PCT] [--max-turnover PCT]
                                      [--min-gain PCT] [--max-gain PCT]
                                      [--min-float-cap YI] [--max-float-cap YI]
+                                     [--second-line]
                                      [--include-st] [--source auto|eastmoney|f10]
                                      [--json|--compact]
 
 输出: 指定板块（BK 代码）的成分股行情榜——按所选排序返回 Top N 展示行，含现价、当日涨跌幅、
 近5日/近10日累计涨跌幅、换手、量比、成交额、振幅、PE、流通/总市值、主力净流入、行业，
 并标注“涨停≈”；扩散统计扫描完整成分股，`--top` 只限制展示。表头附板块当日/近5日/近10日涨幅、
-领涨股与涨跌家数。--compact 只输出完整扩散摘要与涨幅前 10 名，不产生缓存文件。
+领涨股与涨跌家数。--second-line 只展示沪深主板、T 涨幅 0%–2%、开盘差绝对值≤1% 的窄池，
+扩散统计仍使用完整成分股。--compact 只输出完整扩散摘要与涨幅前 10 名，不产生缓存文件。
 
 数据源: 东方财富板块行情中心（push2 clist，fs=b:BKxxxx）优先；该接口不可用时自动切换备用源——
 成分股名单取东财 F10「所属板块」（按 BK 代码匹配，代码口径）、个股行情取腾讯快照、
@@ -69,7 +71,7 @@ BOARD_FIELDS = (
 )
 
 STOCK_FIELDS = (
-    "f2,f3,f6,f7,f8,f9,f10,f12,f13,f14,f15,f18,f20,f21,f62,f100,f109,f124,f160"
+    "f2,f3,f6,f7,f8,f9,f10,f12,f13,f14,f15,f17,f18,f20,f21,f62,f100,f109,f124,f160"
 )
 
 SOURCE_ORDER = {
@@ -86,8 +88,13 @@ SOURCE_NAMES = {
 FALLBACK_ENRICH_CAP = 60    # 备用源下默认只给展示行补 5日/10日/资金/行业
 FALLBACK_ENRICH_MAX = 400   # 按 5日/10日/资金排序时需要全量补数，上限保护
 FALLBACK_WORKERS = 8
+SECOND_LINE_MIN_CHANGE_PCT = 0.0
+SECOND_LINE_MAX_CHANGE_PCT = 2.0
+SECOND_LINE_MAX_ABS_OPEN_GAP_PCT = 1.0
+MAINBOARD_PREFIXES = ("600", "601", "603", "605", "000", "001", "002", "003")
 
-ROW_KEYS = ("code", "name", "price", "change_pct", "change5_pct", "change10_pct",
+ROW_KEYS = ("code", "name", "price", "change_pct", "open_gap_pct",
+            "change5_pct", "change10_pct",
             "volume_ratio", "turnover_pct", "amount_wan", "amplitude_pct", "pe",
             "total_cap_yi", "float_cap_yi", "main_inflow_wan", "industry", "ts",
             "limit_up")
@@ -188,6 +195,36 @@ def is_limit_up_touched(high, prev_close, digits, name=""):
         return False
     target = prev_close * (1 + limit_threshold(digits, name) / 100.0)
     return high >= target - 0.01
+
+
+def is_hs_mainboard(code):
+    digits = str(code or "")[2:8]
+    return len(digits) == 6 and digits.startswith(MAINBOARD_PREFIXES)
+
+
+def calc_open_gap_pct(open_price, prev_close):
+    if open_price is None or prev_close is None or prev_close <= 0:
+        return None
+    return round((open_price / prev_close - 1) * 100, 2)
+
+
+def passes_second_line_filter(row):
+    """核心题材的低位初筛：主板、未涨停，T 涨幅 0–2%，开盘差绝对值不超过 1%。"""
+    code = str(row.get("code") or "")
+    name = str(row.get("name") or "")
+    change_pct = to_float(row.get("change_pct"))
+    open_gap_pct = to_float(row.get("open_gap_pct"))
+    return bool(
+        is_hs_mainboard(code)
+        and "ST" not in name.upper()
+        and change_pct is not None
+        and SECOND_LINE_MIN_CHANGE_PCT <= change_pct <= SECOND_LINE_MAX_CHANGE_PCT
+        and open_gap_pct is not None
+        and abs(open_gap_pct) <= SECOND_LINE_MAX_ABS_OPEN_GAP_PCT
+        and not row.get("limit_up")
+        and not row.get("limit_up_touched")
+        and not row.get("limit_down")
+    )
 
 
 def fetch_json(url_tpl, **params):
@@ -315,12 +352,15 @@ def fetch_f10_members_quotes(bk_code):
         if not quote:
             continue
         digits = code[2:]
+        open_price = quote.get("open")
+        prev_close = quote.get("prev_close")
         rows.append({
             "code": code,
             "digits": digits,
             "name": quote.get("name") or "-",
             "price": quote.get("price"),
             "change_pct": quote.get("change_pct"),
+            "open_gap_pct": calc_open_gap_pct(open_price, prev_close),
             "change5_pct": None,
             "change10_pct": None,
             "volume_ratio": quote.get("volume_ratio"),
@@ -342,7 +382,7 @@ def fetch_f10_members_quotes(bk_code):
             "limit_down": is_limit_down(
                 quote.get("change_pct"), digits, quote.get("name")),
             "limit_up_touched": is_limit_up_touched(
-                quote.get("high"), quote.get("prev_close"),
+                quote.get("high"), prev_close,
                 digits, quote.get("name")),
         })
     if not rows:
@@ -457,7 +497,9 @@ def build_fallback(bk_code, args):
     board_name, rows = fetch_f10_members_quotes(bk_code)
     full_rows = rows
     rows = [r for r in rows if pass_fallback_filters(r, args)]
-    if not rows:
+    if args.second_line:
+        rows = [r for r in rows if passes_second_line_filter(r)]
+    if not rows and not args.second_line:
         raise RuntimeError(
             "过滤后无成分股：请放宽 --min-turnover / --max-turnover / --min-gain / "
             "--max-gain / --min-float-cap / --max-float-cap。")
@@ -472,7 +514,8 @@ def build_fallback(bk_code, args):
     shown = rows[:args.top]
     if not sort_needs_all:
         enrich_fallback_rows(shown[:FALLBACK_ENRICH_CAP])
-    board = fallback_board_row(bk_code, board_name, rows, enriched=shown)   # 补数后自算，板块行不留空
+    board = fallback_board_row(
+        bk_code, board_name, rows or full_rows, enriched=shown or full_rows)
     limitation = ("口径：成分股名单＝东财 F10「所属板块」（BK 代码匹配，可能少于行情中心成分股全量）；"
                   "板块行的今日涨跌幅/换手为成分股等权、成交额为成分股合计、涨跌家数为成分股统计，"
                   "不是东财板块指数口径。")
@@ -527,6 +570,7 @@ def normalize_rows(diff, min_turnover, max_turnover, min_gain, max_gain,
             continue
         price = to_float(raw.get("f2"))
         high = to_float(raw.get("f15"))
+        open_price = to_float(raw.get("f17"))
         prev_close = to_float(raw.get("f18"))
         sec_code = to_sec_code(str(raw.get("f13") or ""), digits)
         amount_yuan = to_float(raw.get("f6"))
@@ -537,6 +581,7 @@ def normalize_rows(diff, min_turnover, max_turnover, min_gain, max_gain,
             "name": name,
             "price": price,
             "change_pct": change_pct,
+            "open_gap_pct": calc_open_gap_pct(open_price, prev_close),
             "change5_pct": to_float(raw.get("f109")),
             "change10_pct": to_float(raw.get("f160")),
             "volume_ratio": to_float(raw.get("f10")),
@@ -694,17 +739,18 @@ def render_text(board, rows, sort, top, quote_time, filter_text,
         lines.append("注：过滤后实际返回 {n} 只（请求 {top} 只）；需要更多候选请调大 --top 或放宽过滤。".format(
             n=len(rows), top=top))
     lines.append("")
-    header = ("| # | 代码 | 名称 | 现价 | 今日% | 5日% | 10日% | 换手% | 量比 | "
+    header = ("| # | 代码 | 名称 | 现价 | 今日% | 开盘差% | 5日% | 10日% | 换手% | 量比 | "
               "成交额(万) | 振幅% | PE | 流通市值(亿) | 总市值(亿) | 主力净流入(万) | 行业 | 备注 |")
-    sep = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    sep = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     lines.append(header)
     lines.append(sep)
     for i, r in enumerate(rows, 1):
         note = "涨停≈" if r["limit_up"] else "-"
-        lines.append("| {i} | {code} | {name} | {price} | {chg} | {c5} | {c10} | {to} | {vr} | "
+        lines.append("| {i} | {code} | {name} | {price} | {chg} | {gap} | {c5} | {c10} | {to} | {vr} | "
                      "{amt} | {amp} | {pe} | {fc} | {tc} | {flow} | {ind} | {note} |".format(
                          i=i, code=r["code"], name=r["name"],
                          price=fmt_num(r["price"]), chg=fmt_num(r["change_pct"]),
+                         gap=fmt_num(r.get("open_gap_pct")),
                          c5=fmt_num(r["change5_pct"]), c10=fmt_num(r["change10_pct"]),
                          to=fmt_num(r["turnover_pct"]), vr=fmt_num(r["volume_ratio"], 2),
                          amt=r["amount_wan"], amp=fmt_num(r["amplitude_pct"]),
@@ -749,6 +795,7 @@ def build_compact_payload(
             "name": row.get("name"),
             "price": number(row.get("price")),
             "change_pct": number(row.get("change_pct")),
+            "open_gap_pct": number(row.get("open_gap_pct")),
             "change5_pct": number(row.get("change5_pct")),
             "change10_pct": number(row.get("change10_pct")),
             "turnover_pct": number(row.get("turnover_pct")),
@@ -815,6 +862,9 @@ def main():
                     help="最低流通市值（亿）过滤，如 50（默认不过滤）")
     ap.add_argument("--max-float-cap", type=float, default=0,
                     help="最高流通市值（亿）过滤，如 200（默认不过滤）")
+    ap.add_argument(
+        "--second-line", action="store_true",
+        help="第二梯队窄池：沪深主板、T 涨幅 0%%–2%%、开盘差绝对值≤1%%，并排除涨停/炸板/跌停")
     ap.add_argument("--include-st", action="store_true", help="不剔除名称含 ST 的股票")
     ap.add_argument("--source", choices=sorted(SOURCE_ORDER), default="auto",
                     help="数据源：auto 先东财、不可用切 F10 备用源（默认）；可强制 eastmoney / f10")
@@ -837,8 +887,10 @@ def main():
         try:
             if candidate == "eastmoney":
                 board = fetch_board_quote(bk_code)
-                has_filter = bool(args.min_turnover or args.max_turnover or args.min_gain
-                                  or args.max_gain or args.min_float_cap or args.max_float_cap)
+                has_filter = bool(
+                    args.min_turnover or args.max_turnover or args.min_gain
+                    or args.max_gain or args.min_float_cap or args.max_float_cap
+                    or args.second_line)
                 diff, sample_complete = fetch_stocks(
                     bk_code, args.sort, None, return_status=True)
                 full_rows = normalize_rows(
@@ -849,20 +901,27 @@ def main():
                 rows = normalize_rows(
                     diff, args.min_turnover, args.max_turnover, args.min_gain,
                     args.max_gain, args.min_float_cap, args.max_float_cap,
-                    args.include_st)[:args.top]
-                if not rows:
+                    args.include_st)
+                if args.second_line:
+                    rows = [r for r in rows if passes_second_line_filter(r)]
+                rows = rows[:args.top]
+                if not rows and not args.second_line:
                     raise RuntimeError("东财行情中心在给定过滤条件下没有成分股"
                                        "（可放宽过滤条件或改用 --source f10）")
-                ts = next((r["ts"] for r in rows if r["ts"]), None)
+                ts = next(
+                    (r["ts"] for r in (rows or full_rows) if r["ts"]), None)
                 quote_time = fmt_dt(ts) if ts else None   # 不用本机时间冒充行情时间
                 missing_cols = []
-                if all(r["change5_pct"] is None for r in rows):
+                if rows and all(r["change5_pct"] is None for r in rows):
                     missing_cols.append("近5日/近10日涨幅（东财接口本次未返回 f109/f160，整列标 -）")
-                if all(r["volume_ratio"] is None for r in rows):
+                if rows and all(r["volume_ratio"] is None for r in rows):
                     missing_cols.append("量比（东财接口本次未返回 f10，整列标 -）")
                 if has_filter:
                     missing_cols.append(
                         "显示榜按过滤条件筛选；扩散统计仍使用完整成分股")
+                if args.second_line:
+                    missing_cols.append(
+                        "第二梯队窄池：沪深主板、T 涨幅 0%–2%、开盘差绝对值≤1%，已排除涨停/炸板/跌停")
                 limitation = ("口径：东方财富板块/行情公开接口（push2 clist / ulist.np）；"
                               + "；".join(missing_cols)) if missing_cols else None
                 if quote_time is None:
@@ -901,6 +960,12 @@ def main():
             "quote_time": quote_time,
             "source_board_code": board.get("code"),
             "downstream_supported": source == "eastmoney",
+            "second_line": {
+                "applied": bool(args.second_line),
+                "min_change_pct": SECOND_LINE_MIN_CHANGE_PCT,
+                "max_change_pct": SECOND_LINE_MAX_CHANGE_PCT,
+                "max_abs_open_gap_pct": SECOND_LINE_MAX_ABS_OPEN_GAP_PCT,
+            } if args.second_line else None,
             "diffusion": diffusion,
             "rows": rows,
             "note": "数据来源：{}；{}".format(SOURCE_NAMES[source], source_caliber_note(source)),
@@ -920,11 +985,14 @@ def main():
         sys.exit("错误：板块成分股榜为空（请调整 --top / --sort / --min-turnover / "
                  "--max-turnover / --min-gain / --max-gain / --min-float-cap / "
                  "--max-float-cap / --include-st，或改用 --source f10）。")
+    filter_text = filter_desc(
+        args.min_turnover, args.max_turnover, args.min_gain, args.max_gain,
+        args.min_float_cap, args.max_float_cap, args.include_st)
+    if args.second_line:
+        filter_text = ("第二梯队窄池（沪深主板、T 涨幅 0%–2%、"
+                       "开盘差绝对值≤1%）；" + filter_text)
     print(render_text(board, rows, args.sort, args.top, quote_time,
-                      filter_desc(args.min_turnover, args.max_turnover,
-                                  args.min_gain, args.max_gain,
-                                  args.min_float_cap, args.max_float_cap,
-                                  args.include_st),
+                      filter_text,
                       source=source, limitation=limitation,
                       diffusion=diffusion))
 
