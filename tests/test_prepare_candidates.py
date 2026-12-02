@@ -174,6 +174,22 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(path.name, "2026-11-11_sz002520.md")
         self.assertEqual(path.parent.name, "个股审视")
 
+    def test_trading_session_and_run_window(self):
+        cases = [
+            (datetime(2026, 12, 2, 9, 23), "盘前", "off"),
+            (datetime(2026, 12, 2, 9, 30), "上午", "in"),
+            (datetime(2026, 12, 2, 11, 30), "上午", "in"),
+            (datetime(2026, 12, 2, 12, 45), "午休", "off"),
+            (datetime(2026, 12, 2, 13, 0), "下午", "in"),
+            (datetime(2026, 12, 2, 14, 30), "下午", "in"),
+            (datetime(2026, 12, 2, 14, 45), "下午", "off"),
+            (datetime(2026, 12, 2, 16, 15), "收盘", "off"),
+        ]
+        for snapshot, session, window in cases:
+            with self.subTest(snapshot=snapshot):
+                self.assertEqual(MODULE.trading_session(snapshot), session)
+                self.assertEqual(MODULE.run_window_state(snapshot), window)
+
 
 class StockReviewTest(unittest.TestCase):
     def test_normalizes_bare_and_suffixed_stock_codes(self):
@@ -273,6 +289,78 @@ class StockReviewTest(unittest.TestCase):
         self.assertEqual(review["intraday"]["price_vs_open_pct"], 0.96)
         self.assertEqual(review["quote_date"], "2026-11-17")
         self.assertTrue(review["quote_consistent"])
+
+    def test_partial_volume_uses_same_time_pace(self):
+        snapshot = datetime(2026, 12, 2, 11, 30)
+        quote_payload = {
+            "quote": {
+                "price": 17.40,
+                "prev_close": 17.19,
+                "open": 17.30,
+                "high": 17.60,
+                "low": 17.20,
+                "change_pct": 1.22,
+                "volume_hands": 334045,
+                "turnover_pct": 10.24,
+                "datetime": "20261202113000",
+            },
+            "kline": [{"date": "2026-12-01", "volume": 635349}],
+        }
+        review = MODULE.build_stock_review(
+            snapshot=snapshot,
+            data_date="2026-12-02",
+            query="骏亚科技",
+            stock={"code": "sh603386", "name": "骏亚科技"},
+            current={"zt_rows": [], "zb_all_rows": [], "dt_rows": []},
+            previous_rows=[],
+            concepts={},
+            quote_payload=quote_payload,
+            metrics={"volume_ratio_5d": 1.10, "last": {}},
+            structure={},
+        )
+        intraday = review["intraday"]
+
+        self.assertEqual(intraday["session"], "上午")
+        self.assertEqual(intraday["volume_vs_prev_day"], 0.53)
+        self.assertEqual(intraday["volume_vs_prev_day_same_time"], 1.05)
+        self.assertEqual(intraday["volume_pace_ratio"], 2.2)
+        self.assertEqual(intraday["comparison_method"], "time_scaled")
+        self.assertEqual(intraday["turnover_scope"], "部分日")
+
+    def test_close_volume_pace_equals_five_day_ratio(self):
+        snapshot = datetime(2026, 12, 2, 16, 15)
+        quote_payload = {
+            "quote": {
+                "price": 18.91,
+                "prev_close": 17.19,
+                "open": 17.30,
+                "high": 18.91,
+                "low": 17.20,
+                "change_pct": 10.01,
+                "volume_hands": 567721,
+                "turnover_pct": 17.40,
+                "datetime": "20261202161500",
+            },
+            "kline": [{"date": "2026-12-01", "volume": 635349}],
+        }
+        review = MODULE.build_stock_review(
+            snapshot=snapshot,
+            data_date="2026-12-02",
+            query="骏亚科技",
+            stock={"code": "sh603386", "name": "骏亚科技"},
+            current={"zt_rows": [], "zb_all_rows": [], "dt_rows": []},
+            previous_rows=[],
+            concepts={},
+            quote_payload=quote_payload,
+            metrics={"volume_ratio_5d": 1.87, "last": {}},
+            structure={},
+        )
+        intraday = review["intraday"]
+
+        self.assertEqual(intraday["session"], "收盘")
+        self.assertEqual(intraday["volume_pace_ratio"], 1.87)
+        self.assertEqual(intraday["turnover_scope"], "全天")
+        self.assertFalse(intraday["is_partial_day"])
 
     def test_zero_quote_volume_is_not_replaced_by_metric_volume(self):
         snapshot = datetime(2026, 11, 17, 10, 30)
@@ -492,6 +580,51 @@ class CompactPayloadTest(unittest.TestCase):
         self.assertTrue(compact["rules"]["one_word_executable"])
         self.assertEqual(compact["market_gate"]["action"], "max_one")
         self.assertEqual(compact["quote_time"], "2026-11-19 09:42:00")
+
+    def test_compact_stock_review_preserves_old_and_new_volume_keys(self):
+        payload = {
+            "generated_at": "2026-12-02T12:45:00+08:00",
+            "run_window": "off",
+            "run_context": "午间跟踪",
+            "data_date": "2026-12-02",
+            "quote_date": "20261202",
+            "themes": [],
+            "candidates": [],
+            "stock_review": {
+                "code": "sh603386",
+                "name": "骏亚科技",
+                "themes": [],
+                "quote_date": "2026-12-02",
+                "quote_consistent": True,
+                "quote": {},
+                "metrics": {"quality": "exact"},
+                "structure": {},
+                "intraday": {
+                    "is_partial_day": True,
+                    "session": "午休",
+                    "session_progress_pct": 50.0,
+                    "volume_ratio_5d": 1.10,
+                    "volume_pace_ratio": 2.20,
+                    "volume_ratio_scope": "上午收盘量（非全天，交易时段占比 50%）",
+                    "volume_vs_prev_day": 0.53,
+                    "volume_vs_prev_day_same_time": 1.05,
+                    "comparison_method": "time_scaled",
+                    "turnover_pct": 10.24,
+                    "turnover_scope": "部分日",
+                },
+            },
+        }
+
+        compact = MODULE.build_compact_payload(payload)
+        intraday = compact["stock_review"]["intraday"]
+
+        self.assertEqual(compact["run_window"], "off")
+        self.assertEqual(compact["run_context"], "午间跟踪")
+        self.assertEqual(intraday["volume_vs_prev_day"], 0.53)
+        self.assertEqual(intraday["volume_ratio_5d"], 1.1)
+        self.assertEqual(intraday["volume_vs_prev_day_same_time"], 1.05)
+        self.assertEqual(intraday["volume_pace_ratio"], 2.2)
+        self.assertEqual(intraday["turnover_scope"], "部分日")
 
 
 class RulePipelineTest(unittest.TestCase):

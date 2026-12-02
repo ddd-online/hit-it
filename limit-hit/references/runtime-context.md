@@ -32,7 +32,7 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 
 `--compact` 输出模型友好的单行 JSON，只保留决策字段；需要完整审计时使用 `--json`，去掉两者输出文本表。
 
-盘中可以在任意交易时点运行。历史样本中 `09:30–09:35` 首次封板的候选质量最好，建议每 1–2 分钟运行；`10:00–11:00` 运行时优先看刚封板、刚回封或强题材核心，封板已久且无新催化的票降级。输出中的 `generated_at` 是本次快照时间，当前日K、换手和封板字段可能尚未收盘，报告必须按盘中快照解释。
+合法盘中运行窗口为 `09:30–11:30`、`13:00–14:30`。历史样本中 `09:30–09:35` 首次封板的候选质量最好，建议每 1–2 分钟运行；`10:00–11:00` 运行时优先看刚封板、刚回封或强题材核心，封板已久且无新催化的票降级。输出中的 `generated_at` 是本次快照时间，当前日K、换手和封板字段可能尚未收盘，报告必须按盘中快照解释。`run_window=off` 且未收盘时只做条件跟踪，不得新出方向性结论；收盘后可输出收盘复盘。
 
 `data_date` 是行情实际数据日期，`generated_at` 是本次执行时间。报告必须使用 `report_path` 落盘；即使凌晨执行，文件名也只能由 `data_date` 决定。
 
@@ -59,7 +59,8 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 2. 即使目标不在当日涨停池，也直接获取实时报价、日K、量能、均线、筹码和股东户数；
 3. 标记目标当日状态、当前/昨日板数、是否曾涨停或炸板；
 4. 计算现价相对开盘/最高价、相对昨日成交量、5 日量比和换手；
-5. 盘中明确标记 `volume_ratio_scope=盘中部分量`，收盘后才按全天量能。
+5. 盘中输出 `session`、`session_progress_pct`、`volume_pace_ratio`、`volume_vs_prev_day_same_time`、`comparison_method`、`turnover_scope`；`volume_vs_prev_day` 与 `volume_ratio_5d` 是原始字段，未折算前不得单独解释为放量或缩量。
+   当前没有昨日分钟线时，同刻比较按已交易时段占比折算并标 `comparison_method=time_scaled`，不得伪称 `minute_bars`。
 
 股票名称检索优先使用腾讯证券检索，失败或无结果时回退东方财富证券检索；两者都失败时停止，不使用模糊猜测。
 
@@ -90,13 +91,14 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 
 脚本的排序、板块分和候选指标只提供事实，不得直接决定第二梯队；子代理结论也不能按数量或简单多数机械汇总，最终取舍由父模型完成。
 
-单股模式下，模型只对目标股相关的 1–3 个精确题材补板块扩散，只对目标股补新闻和资金；随后按价格承接、量能、筹码、题材、消息和市场六类证据，给出“继续持有 / 条件持有 / 不继续持有”。不得把高开上涨等同于健康，也不得用盘中部分量充当全天量能。
+单股模式下，模型只对目标股相关的 1–3 个精确题材补板块扩散，只对目标股补新闻和资金；随后按价格承接、量能、筹码、题材、消息和市场六类证据，给出“继续持有 / 条件持有 / 不继续持有”。不得把高开上涨等同于健康，也不得用盘中部分量充当全天量能。盘中判断放量/缩量必须引用 `volume_pace_ratio` 或 `volume_vs_prev_day_same_time`；盘中资金只能写截至 T 时点的净额，不得与已完成交易日并列成连续统计。
 
 不要把脚本已经算好的字段再逐只手工计算，也不要让脚本决定买卖结论。
 
 ## 主要输出字段
 
 - `data_date`、`previous_date`、`quote_date`、`quote_time`；
+- `run_window`、`run_context`：`in/off` 与盘中快照、午间跟踪、窗口外跟踪、收盘复盘；
 - `board_permission`、`board_permission_excluded_count`：固定沪深主板权限及被排除的一/二板数量；
 - `suspension_filter`：停牌最高板、触发的行业/精确概念、连带排除数及逐股排除明细；
 - `rules`：脚本内置规则名称、三个规则开关及 `second_line`、`theme_score`、`market_gate` 口径；
@@ -114,6 +116,7 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 - `candidates`：所有当日 1/2 板候选及原始指标；
 - `open_gap_pct`：板块成分股今开相对昨收的涨跌幅；第二梯队窄池要求绝对值不超过 1%；
 - `stock_review`：单股模式目标、当日状态、报价、量价、筹码、股东户数和数据限制；批量模式为 `null`；
+- `stock_review.intraday`：`session`、`session_progress_pct`、`volume_pace_ratio`、`volume_vs_prev_day_same_time`、`comparison_method`、`turnover_scope`；
 - `minutes_since_first_seal`、`minutes_since_last_seal`、`is_reseal`：判断是否刚封、刚回封或封板已久；
 - `limitations`：口径限制。
 
@@ -121,7 +124,7 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 
 一字板候选额外输出 `one_word`、`board_amount_yi`、`seal_fund_yi`、`seal_fund_ratio_pct`、`seal_fund_over_float_pct` 和 `fill_probability`。`fill_probability` 的固定口径：板上成交额 ≥0.5 亿元且封单/成交额 ≤100% 为“高”；成交额 ≥0.2 亿元且封单/成交额 ≤200% 为“中”；板上成交额大于 0 的其他可执行情形为“低”。它只是排板辅助判断，不改变零成交、封单缺失/为零的硬过滤。
 
-单股 `--compact` 的 `schema` 为 `limit-hit.stock-review.compact.v1`，只保留目标相关题材和目标候选（若目标当日属于 1/2 板候选）；`stock_review` 包含 `current_limit_status`、当前/昨日板数、`quote_consistent`、`intraday.is_partial_day`、`volume_ratio_scope`、`volume_vs_prev_day`、均线、收益和筹码。完整报价与原始指标使用 `--json`。
+单股 `--compact` 的 `schema` 为 `limit-hit.stock-review.compact.v1`，只保留目标相关题材和目标候选（若目标当日属于 1/2 板候选）；`stock_review` 保留原有 `is_partial_day`、`volume_ratio_scope`、`volume_vs_prev_day`、`volume_ratio_5d`，并新增 `session`、`volume_pace_ratio`、`volume_vs_prev_day_same_time`、`comparison_method`、`turnover_scope`。完整报价与原始指标使用 `--json`。
 
 板块权限固定为沪深主板：沪市 `600/601/603/605`，深市 `000/001/002/003`。创业板、科创板和北交所股票不会进入 `candidates` 或题材的 `candidate_codes`。停牌最高板同行业或共享精确概念的候选也不会进入 `candidates` 或 `candidate_codes`，但 `themes[].current_count` 和板数结构仍保留全市场涨停事实。
 

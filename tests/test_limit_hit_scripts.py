@@ -50,6 +50,14 @@ class SelfContainedScriptsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotIn("只观察", path.read_text(encoding="utf-8"))
 
+    def test_stock_report_template_requires_snapshot_diff(self):
+        template = (
+            ROOT / "limit-hit" / "references" / "report-template.md"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("## 快照差异", template)
+        self.assertIn("数据变化 / 判断修正", template)
+
     def test_open_url_uses_direct_opener_only(self):
         response = object()
         with mock.patch.object(

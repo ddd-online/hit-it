@@ -259,6 +259,73 @@ def _pct_change(now, before):
     return round((now / before - 1.0) * 100.0, 2)
 
 
+def trading_session(snapshot):
+    if snapshot.tzinfo is not None:
+        snapshot = snapshot.astimezone(CN_TZ)
+    clock = (snapshot.hour, snapshot.minute)
+    if clock < (9, 30):
+        return "盘前"
+    if clock <= (11, 30):
+        return "上午"
+    if clock < (13, 0):
+        return "午休"
+    if clock < (15, 0):
+        return "下午"
+    return "收盘"
+
+
+def trading_minutes_elapsed(snapshot):
+    if snapshot.tzinfo is not None:
+        snapshot = snapshot.astimezone(CN_TZ)
+    clock = (snapshot.hour, snapshot.minute)
+    if clock <= (9, 30):
+        return 0
+    if clock <= (11, 30):
+        return (snapshot.hour - 9) * 60 + snapshot.minute - 30
+    if clock < (13, 0):
+        return 120
+    if clock < (15, 0):
+        return 120 + (snapshot.hour - 13) * 60 + snapshot.minute
+    return 240
+
+
+def run_window_state(snapshot):
+    session = trading_session(snapshot)
+    if snapshot.tzinfo is not None:
+        snapshot = snapshot.astimezone(CN_TZ)
+    clock = (snapshot.hour, snapshot.minute)
+    if session == "上午" or (session == "下午" and clock <= (14, 30)):
+        return "in"
+    return "off"
+
+
+def run_context(snapshot):
+    session = trading_session(snapshot)
+    if run_window_state(snapshot) == "in":
+        return "盘中快照"
+    if session == "午休":
+        return "午间跟踪"
+    if session == "收盘":
+        return "收盘复盘"
+    if session == "盘前":
+        return "盘前跟踪"
+    return "窗口外跟踪"
+
+
+def volume_scope_text(snapshot, session_progress_pct):
+    session = trading_session(snapshot)
+    if snapshot.tzinfo is not None:
+        snapshot = snapshot.astimezone(CN_TZ)
+    if session == "收盘":
+        return "全天量"
+    if session == "午休":
+        return "上午收盘量（非全天，交易时段占比 50%）"
+    if session == "盘前":
+        return "盘前部分量（交易时段占比 0%）"
+    return "盘中部分量（截至 {}，交易时段占比 {:.0f}%）".format(
+        snapshot.strftime("%H:%M"), session_progress_pct)
+
+
 def _quote_date(quote):
     value = str((quote or {}).get("datetime") or "")
     return "{}-{}-{}".format(value[:4], value[4:6], value[6:8]) if len(value) >= 8 else None
@@ -311,9 +378,38 @@ def build_stock_review(snapshot, data_date, query, stock, current, previous_rows
     current_volume = quote.get("volume_hands")
     if current_volume is None:
         current_volume = (metrics or {}).get("last", {}).get("volume")
-    is_partial_day = bool(
-        quote_day == data_date
-        and (snapshot.hour, snapshot.minute) < (15, 0)
+    session = trading_session(snapshot)
+    session_progress_pct = round(trading_minutes_elapsed(snapshot) * 100.0 / 240, 2)
+    is_partial_day = bool(quote_day == data_date and session != "收盘")
+    raw_volume_vs_prev_day = (
+        current_volume / previous_volume
+        if current_volume is not None and previous_volume else None
+    )
+    volume_vs_prev_day = (
+        round(raw_volume_vs_prev_day, 2)
+        if raw_volume_vs_prev_day is not None else None
+    )
+    session_fraction = session_progress_pct / 100.0
+    volume_ratio_5d = (metrics or {}).get("volume_ratio_5d")
+    volume_pace_ratio = None
+    if volume_ratio_5d is not None and session_fraction > 0:
+        volume_pace_ratio = (
+            volume_ratio_5d if session_fraction >= 1
+            else round(volume_ratio_5d / session_fraction, 2)
+        )
+    volume_vs_prev_day_same_time = None
+    if raw_volume_vs_prev_day is not None and session_fraction > 0:
+        volume_vs_prev_day_same_time = (
+            round(raw_volume_vs_prev_day, 2) if session_fraction >= 1
+            else round(raw_volume_vs_prev_day / session_fraction, 2)
+        )
+    comparison_method = (
+        "time_scaled" if volume_vs_prev_day_same_time is not None else None
+    )
+    turnover_pct = (
+        quote.get("turnover_pct")
+        if quote.get("turnover_pct") is not None
+        else (metrics or {}).get("last", {}).get("turnover_pct")
     )
     themes = (
         current_row.get("themes") if current_row and "themes" in current_row
@@ -344,19 +440,20 @@ def build_stock_review(snapshot, data_date, query, stock, current, previous_rows
         },
         "intraday": {
             "is_partial_day": is_partial_day,
+            "session": session,
+            "session_progress_pct": session_progress_pct,
             "price_vs_open_pct": _pct_change(quote.get("price"), quote.get("open")),
             "price_from_high_pct": _pct_change(quote.get("price"), quote.get("high")),
             "open_gap_pct": (metrics or {}).get("open_gap_pct"),
             "low_gap_pct": (metrics or {}).get("low_gap_pct"),
-            "volume_ratio_5d": (metrics or {}).get("volume_ratio_5d"),
-            "volume_ratio_scope": "盘中部分量" if is_partial_day else "全天量",
-            "volume_vs_prev_day": round(current_volume / previous_volume, 2)
-            if current_volume is not None and previous_volume else None,
-            "turnover_pct": (
-                quote.get("turnover_pct")
-                if quote.get("turnover_pct") is not None
-                else (metrics or {}).get("last", {}).get("turnover_pct")
-            ),
+            "volume_ratio_5d": volume_ratio_5d,
+            "volume_pace_ratio": volume_pace_ratio,
+            "volume_ratio_scope": volume_scope_text(snapshot, session_progress_pct),
+            "volume_vs_prev_day": volume_vs_prev_day,
+            "volume_vs_prev_day_same_time": volume_vs_prev_day_same_time,
+            "comparison_method": comparison_method,
+            "turnover_pct": turnover_pct,
+            "turnover_scope": "部分日" if is_partial_day else "全天",
             "amount_yuan": (metrics or {}).get("last", {}).get("amount_yuan"),
         },
         "limitations": list(dict.fromkeys(limitations)),
@@ -1109,9 +1206,22 @@ def build_payload(stock_query=None):
         ),
         promotion_sample_time=current.get("quote_time"),
     )
+    window = run_window_state(snapshot)
+    context = run_context(snapshot)
+    if window == "off" and context != "收盘复盘":
+        limitations.append(
+            "当前运行窗口为 off；未收盘时只能做条件跟踪，不得新出方向性结论"
+        )
+    if stock_review and context != "收盘复盘":
+        limitations.append(
+            "盘中量能不得用未折算的 volume_vs_prev_day 或 volume_ratio_5d 直接判断放量/缩量；"
+            "必须引用 volume_pace_ratio 或 volume_vs_prev_day_same_time 并注明 comparison_method"
+        )
 
     return {
         "generated_at": snapshot.isoformat(timespec="seconds"),
+        "run_window": window,
+        "run_context": context,
         "data_date": data_date,
         "report_path": str(
             build_stock_report_path(data_date, stock["code"])
@@ -1267,14 +1377,21 @@ def build_compact_payload(payload, theme_limit=30):
             },
             "intraday": {
                 "is_partial_day": intraday.get("is_partial_day"),
+                "session": intraday.get("session"),
+                "session_progress_pct": number(intraday.get("session_progress_pct")),
                 "price_vs_open_pct": number(intraday.get("price_vs_open_pct")),
                 "price_from_high_pct": number(intraday.get("price_from_high_pct")),
                 "open_gap_pct": number(intraday.get("open_gap_pct")),
                 "low_gap_pct": number(intraday.get("low_gap_pct")),
                 "volume_ratio_5d": number(intraday.get("volume_ratio_5d")),
+                "volume_pace_ratio": number(intraday.get("volume_pace_ratio")),
                 "volume_ratio_scope": intraday.get("volume_ratio_scope"),
                 "volume_vs_prev_day": number(intraday.get("volume_vs_prev_day")),
+                "volume_vs_prev_day_same_time": number(
+                    intraday.get("volume_vs_prev_day_same_time")),
+                "comparison_method": intraday.get("comparison_method"),
                 "turnover_pct": number(intraday.get("turnover_pct")),
+                "turnover_scope": intraday.get("turnover_scope"),
                 "amount_yuan": number(intraday.get("amount_yuan")),
             },
             "returns_pct": {
@@ -1322,6 +1439,8 @@ def build_compact_payload(payload, theme_limit=30):
             if compact_review else "limit-hit.candidates.compact.v1"
         ),
         "generated_at": payload.get("generated_at"),
+        "run_window": payload.get("run_window"),
+        "run_context": payload.get("run_context"),
         "data_date": payload.get("data_date"),
         "quote_date": payload.get("quote_date"),
         "quote_time": payload.get("quote_time"),
@@ -1375,6 +1494,8 @@ def print_text(payload):
             review.get("name"), review.get("code"),
             review.get("quote_date") or "-", payload.get("generated_at") or "-"))
         print("报告文件：{}".format(payload.get("report_path") or "-"))
+        print("运行窗口：{} · {}".format(
+            payload.get("run_window") or "-", payload.get("run_context") or "-"))
         print("行情日期一致：{}".format(
             "是" if review.get("quote_consistent") else "否"))
         print("当日状态：{} · 当前板数 {} · 昨日板数 {}".format(
@@ -1384,10 +1505,17 @@ def print_text(payload):
         print("现价 {} · 昨收 {} · 今开 {} · 最高 {} · 最低 {} · 涨跌幅 {}%".format(
             quote.get("price"), quote.get("prev_close"), quote.get("open"),
             quote.get("high"), quote.get("low"), quote.get("change_pct")))
-        print("量能：盘中部分量 {} · 相对昨量 {} · 5日量比 {}（{}） · 换手 {}%".format(
-            "是" if intraday.get("is_partial_day") else "否",
-            intraday.get("volume_vs_prev_day"), intraday.get("volume_ratio_5d"),
-            intraday.get("volume_ratio_scope"), intraday.get("turnover_pct")))
+        print("量能：{} · 相对昨量 {} · 同刻 {}（{}） · 节奏量比 {} · "
+              "5日量比 {}（{}） · 换手 {}%（{}）".format(
+                  intraday.get("session"),
+                  intraday.get("volume_vs_prev_day"),
+                  intraday.get("volume_vs_prev_day_same_time"),
+                  intraday.get("comparison_method"),
+                  intraday.get("volume_pace_ratio"),
+                  intraday.get("volume_ratio_5d"),
+                  intraday.get("volume_ratio_scope"),
+                  intraday.get("turnover_pct"),
+                  intraday.get("turnover_scope")))
         print("价格位置：相对开盘 {}% · 距最高 {}% · 开盘差 {}% · 最低差 {}%".format(
             intraday.get("price_vs_open_pct"), intraday.get("price_from_high_pct"),
             intraday.get("open_gap_pct"), intraday.get("low_gap_pct")))

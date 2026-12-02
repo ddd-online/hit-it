@@ -7,7 +7,7 @@
 
 代码: 与 fetch_quote.py 相同，如 sh600410 / sz002491 / bj920002。
 输出: 资金流向报告——最新交易日主力/超大单/大单/中单/小单净流入 + 近5日主力净流入趋势，
-配合量价判断放量是流入还是出货；不产生缓存文件。
+并标记最新净额是全天还是截至快照的部分日数据；不产生缓存文件。
 
 数据源: 东方财富资金流接口优先；该接口不可用时自动切新浪个股资金流
 （MoneyFlow.ssl_qsfx_zjlrqs，主力净额＝大单+超大单口径）——备用源给主力净额、主动净额与
@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -45,6 +46,7 @@ SOURCE_NAMES = {
 
 # 东方财富 secid：沪市=1，深市/北交所=0（与 fetch_quote.py 一致）
 MARKET = {"sh": "1", "sz": "0", "bj": "0"}
+CN_TZ = timezone(timedelta(hours=8))
 
 HOSTS = [
     "https://push2.eastmoney.com",
@@ -96,6 +98,36 @@ def fmt_wan(value):
     if value is None:
         return "-"
     return "{:,.0f}".format(value / 1e4)
+
+
+def flow_day_is_partial(latest_date, snapshot):
+    date_text = str(latest_date or "")[:10]
+    return bool(
+        date_text == snapshot.date().isoformat()
+        and (snapshot.hour, snapshot.minute) < (15, 0)
+    )
+
+
+def annotate_latest_day(latest, snapshot):
+    if not latest:
+        return latest
+    row = dict(latest)
+    row["as_of"] = snapshot.isoformat(timespec="seconds")
+    row["is_partial_day"] = flow_day_is_partial(row.get("date"), snapshot)
+    return row
+
+
+def quote_snapshot_time(code):
+    """优先使用个股行情响应时间；取不到时才由调用方回退到执行时间。"""
+    try:
+        quote = fb.fetch_tencent_quotes([code]).get(code) or {}
+        raw = str(quote.get("datetime") or "")
+        if len(raw) >= 14:
+            return datetime.strptime(
+                raw[:14], "%Y%m%d%H%M%S").replace(tzinfo=CN_TZ)
+    except Exception:  # noqa: BLE001 行情时间只用于标注，失败不影响资金流
+        pass
+    return None
 
 
 def fetch_with_fallback(url_tpl, secid):
@@ -181,6 +213,7 @@ def fetch_sina(code):
 
 
 def build_payload(code, source="auto"):
+    snapshot = quote_snapshot_time(code) or datetime.now(CN_TZ)
     errors = []
     for candidate in SOURCE_ORDER[source]:
         try:
@@ -200,10 +233,17 @@ def build_payload(code, source="auto"):
                         available_days
                     )
                 )
+            latest_day = annotate_latest_day(result.get("latest_day"), snapshot)
+            if latest_day and latest_day.get("is_partial_day"):
+                limitations.append(
+                    "最新交易日为部分日，只能表述为截至 {} 的净额；"
+                    "不得与已完成交易日并列统计连续流入/流出".format(
+                        latest_day["as_of"][11:16])
+                )
             return {
                 "code": code,
                 "name": result.get("name"),
-                "latest_day": result.get("latest_day"),
+                "latest_day": latest_day,
                 "main_5d": result.get("main_5d") or [],
                 "main_5d_available_days": available_days,
                 "main_5d_complete": complete,
@@ -224,7 +264,13 @@ def print_text(code, payload):
     print("=" * 84)
     latest = payload["latest_day"]
     if latest:
-        print("最新交易日 {}：".format(latest["date"]))
+        partial = "，部分日" if latest.get("is_partial_day") else ""
+        as_of = (
+            "，截至 {}".format(latest["as_of"][11:16])
+            if latest.get("is_partial_day") and latest.get("as_of")
+            else ""
+        )
+        print("最新交易日 {}{}{}：".format(latest["date"], as_of, partial))
         print("  主力净流入 {:>12} 万元".format(fmt_wan(latest["main"])))
         if latest.get("net") is not None:
             print("  主动净额   {:>12} 万元".format(fmt_wan(latest["net"])))

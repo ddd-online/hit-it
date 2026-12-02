@@ -86,7 +86,9 @@
 - 名称必须唯一精确匹配，代码统一为 `sh/sz/bj + 6 位数字`，最终只接受沪深主板；
 - 当日不在涨停池时，`current_board_count=null`，不得补造板数；
 - 昨日在涨停池时，保留昨日板数和今日高开/涨跌表现；
-- 盘中 `volume_ratio_5d` 是截至快照的部分日数据，必须标“盘中部分量”；收盘后才按全天量能解释；
+- 盘中必须读取 `session`、`volume_pace_ratio`、`volume_vs_prev_day_same_time`、`comparison_method` 和 `turnover_scope`；不得直接用未折算的 `volume_ratio_5d` 或 `volume_vs_prev_day` 下放量/缩量结论；
+- 盘中资金流只能表述为截至 T 时点净额；连续流入/流出统计只能使用已完成交易日；
+- `run_window=off` 且未收盘时只更新条件，不得新出方向性结论；
 - `quote_consistent=false` 或 `quote_date != data_date` 时，不得输出持有结论。
 
 单股报告写入 `report/个股审视/<data_date>_<code>.md`。报告仍保留「上游复用」「昨日涨停今日集体开盘」「次日 9:25 开盘退出复核」，并增加持仓健康、题材扩散、消息与硬风险表。

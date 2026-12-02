@@ -1,8 +1,10 @@
 import importlib.util
+import io
 import pathlib
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from unittest import mock
 
@@ -27,6 +29,54 @@ LEADERS = load_module("limit_hit_leaders_quality", "fetch_sector_leaders.py")
 BOARDS = load_module("limit_hit_boards_quality", "fetch_sector_boards.py")
 STRUCTURE = load_module("limit_hit_structure_quality", "fetch_stock_structure.py")
 METRICS = load_module("limit_hit_metrics_quality", "fetch_stock_metrics.py")
+
+
+class CapitalFlowPartialDayTest(unittest.TestCase):
+    def test_partial_flow_marks_as_of_and_text(self):
+        snapshot = datetime(2026, 12, 2, 12, 5)
+        latest = FLOW.annotate_latest_day({
+            "date": "2026-12-02",
+            "main": -17500000,
+            "small": None,
+            "medium": None,
+            "large": None,
+            "super_large": None,
+        }, snapshot)
+        payload = {
+            "name": "骏亚科技",
+            "latest_day": latest,
+            "main_5d": [],
+            "main_5d_complete": False,
+            "source_name": "测试源",
+            "limitations": [],
+        }
+
+        output = io.StringIO()
+        with redirect_stdout(output):
+            FLOW.print_text("sh603386", payload)
+
+        self.assertTrue(latest["is_partial_day"])
+        self.assertEqual(latest["as_of"], "2026-12-02T12:05:00")
+        self.assertIn("截至 12:05，部分日", output.getvalue())
+
+    def test_close_flow_is_full_day(self):
+        latest = FLOW.annotate_latest_day(
+            {"date": "2026-12-02", "main": 50480000},
+            datetime(2026, 12, 2, 16, 15),
+        )
+
+        self.assertFalse(latest["is_partial_day"])
+
+    def test_quote_snapshot_time_uses_market_response(self):
+        with mock.patch.object(
+                FLOW.fb, "fetch_tencent_quotes",
+                return_value={"sh603386": {"datetime": "20261202120558"}}):
+            snapshot = FLOW.quote_snapshot_time("sh603386")
+
+        self.assertEqual(
+            snapshot.isoformat(timespec="seconds"),
+            "2026-12-02T12:05:58+08:00",
+        )
 
 
 class HistoryBoardSemanticsTest(unittest.TestCase):

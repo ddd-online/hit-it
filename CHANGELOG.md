@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.4 - 2026-12-02
+
+- CR-1：新增盘中 `volume_pace_ratio`、`volume_vs_prev_day_same_time`、`comparison_method`，禁止用未折算的部分日量能直接判断放量或缩量。
+- CR-2：资金流新增 `as_of`、`is_partial_day` 和「部分日」文本标记，盘中净额不得与已完成交易日并列成连续统计。
+- CR-3：新增 `run_window=in/off` 与运行上下文；午休和窗口外未收盘时只做条件跟踪，不新出方向性结论。
+- CR-4：新增盘前、上午、午休、下午、收盘时段，以及 `turnover_scope` 和更精确的 `volume_ratio_scope`。
+- CR-5：单股报告新增「快照差异」，区分数据变化与判断修正。
+
 ## 1.7.3 - 2026-12-02
 
 - 第二梯队低位窄池的 T 时点涨幅上限由 2% 调整为 3%，减少低位股在 2%–3% 区间被提前漏掉。
