@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""为 limit-hit 预计算打板候选、第二梯队初筛或单股审视的基础数据。
+"""为 limit-hit 预计算打板候选或单股审视的基础数据。
 
 脚本只做数据装配、聚合和指标计算，不输出买卖结论：
 - 当日涨停通过技能内取数脚本实拉；
@@ -40,13 +40,6 @@ RULES = {
                 "two_to_three": 79,
             },
         },
-    },
-    "second_line": {
-        "admission": "strict",
-        "current_gain_pct": [0.0, 3.0],
-        "max_abs_open_gap_pct": 1.0,
-        "retreat_cap": "exclude",
-        "collapse_cap": "exclude",
     },
     "theme_score": {
         "missing_dimension": "exact_only",
@@ -1177,7 +1170,7 @@ def build_payload(stock_query=None):
         for row in candidates
     )
     limitations = [
-        "本脚本只提供数据，不做题材取舍，不输出可打板、第二梯队或持有结论",
+        "本脚本只提供数据，不做题材取舍，不输出可打板或持有结论",
         "运行时只读取预先保存的昨日涨停池，不自动拉取、生成或覆盖涨停池文件",
         "题材来自当前 F10 精确概念，历史归属可能有变动",
         "筹码为日K+换手率推演值",

@@ -494,7 +494,7 @@ def source_capabilities(source, board_code):
         "downstream_supported": supported,
         "downstream_reason": (
             None if supported
-            else "当前板块代码不支持下钻；第二梯队需要东财 BK 同源成分股"
+            else "当前板块代码不支持同源成分股下钻；扩散统计需要东财 BK 代码"
         ),
     }
 
@@ -514,7 +514,7 @@ def summarize_source_capabilities(source, rows):
         "downstream_supported": supported,
         "downstream_reason": (
             None if supported
-            else "返回板块中存在不支持同源下钻的代码；第二梯队需逐行检查"
+            else "返回板块中存在不支持同源下钻的代码；需逐行检查"
         ),
     }
 

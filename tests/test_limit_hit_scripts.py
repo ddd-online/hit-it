@@ -122,39 +122,6 @@ class SelfContainedScriptsTest(unittest.TestCase):
         self.assertEqual(diffusion["excluded_unquoted"], 1)
         self.assertEqual(diffusion["rate_pct"], 25.0)
 
-    def test_second_line_filter_keeps_only_low_stable_mainboard_rows(self):
-        rows = [
-            {"code": "sh600001", "name": "甲", "change_pct": 0.0,
-             "open_gap_pct": -1.0},
-            {"code": "sz000002", "name": "乙", "change_pct": 3.0,
-             "open_gap_pct": 1.0},
-            {"code": "sh600003", "name": "丙", "change_pct": 3.01,
-             "open_gap_pct": 0.0},
-            {"code": "sh600004", "name": "丁", "change_pct": -0.1,
-             "open_gap_pct": 0.0},
-            {"code": "sh600005", "name": "戊", "change_pct": 1.0,
-             "open_gap_pct": 1.01},
-            {"code": "sz300001", "name": "己", "change_pct": 1.0,
-             "open_gap_pct": 0.0},
-            {"code": "sh600007", "name": "庚", "change_pct": 1.0,
-             "open_gap_pct": 0.0, "limit_up": True},
-            {"code": "sh600008", "name": "*ST测试", "change_pct": 1.0,
-             "open_gap_pct": 0.0},
-            {"code": "sh600009", "name": "辛", "change_pct": 1.0,
-             "open_gap_pct": None},
-            {"code": "sh600010", "name": "壬", "change_pct": 1.0,
-             "open_gap_pct": 0.0, "limit_up_touched": True},
-            {"code": "sh600011", "name": "癸", "change_pct": -10.0,
-             "open_gap_pct": 0.0, "limit_down": True},
-        ]
-
-        selected = [
-            row["code"] for row in rows
-            if LEADERS.passes_second_line_filter(row)
-        ]
-
-        self.assertEqual(selected, ["sh600001", "sz000002"])
-
     def test_normalized_sector_row_includes_open_gap(self):
         raw = {
             "f2": 10.1,

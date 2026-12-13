@@ -71,25 +71,12 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 模型拿到脚本 JSON 后只做以下工作：
 
 1. 根据题材宽度、梯队、昨日延续和当前扩散，决定哪些题材值得继续分析；
-2. 将入围的 1–3 个题材一次传给 `scripts/fetch_sector_boards.py --search ... --json`，检查每行 `source_board_code` 与 `downstream_supported`，再只对同源 `BK` 调用 `scripts/fetch_sector_leaders.py --json`；同一份完整成分股事实同时用于扩散统计和第二梯队初筛；
+2. 将入围的 1–3 个题材一次传给 `scripts/fetch_sector_boards.py --search ... --json`，检查每行 `source_board_code` 与 `downstream_supported`，再只对同源 `BK` 调用 `scripts/fetch_sector_leaders.py --json`；同一份完整成分股事实用于扩散统计；
 3. 只对每个题材的前 1–2 只候选搜索最新消息，并调用新闻、资金流报告；
 4. 根据洗盘、筹码、梯队、题材趋势和消息硬门槛，决定“可打板/排除”；
 5. 一个题材只保留一只，写入固定报告。
 
 题材强度分仍由模型按 100 分规则研判。必须结合 `field_quality` 和原始字段标明 `exact / partial / unavailable`；只有 `exact` 能通过 80/85 硬门槛，`partial` 和 `unavailable` 均排除，不得按剩余满分归一后放行。
-
-第二梯队使用相同数据链路但不套用打板分数：
-
-1. 先按 `core / ladder / D` 计算准入；`D=上涨/(上涨+下跌+平盘)`，只接受 `diffusion.sample_complete=true` 的同源完整样本；
-2. 用 `fetch_sector_leaders.py --json --second-line` 通读沪深主板、T 涨幅 0%–3%、开盘差绝对值不超过 1%、未涨停仍在交易的窄池；脚本仍按完整成分股计算扩散率，`--top` 只限制展示；
-3. 模型先按同题材逻辑、执行时点量价、历史位置和相对强弱保留每题材 2–5 只，并按代码去重；盘中涨幅超过 3% 或开盘偏离超过 1% 的股票不进入深查；
-4. 父模型先冻结本批 `data_date`、快照时间和题材/BK 上下文；同一代码只评估一次；
-5. 每只初筛股票启动一个独立子代理，完整执行单股审视流程：`prepare_candidates.py --stock <代码> --json`、目标股题材扩散、新闻公告、资金和六维判断；
-6. 子代理只返回单股证据与“第二梯队候选/排除”，不横向比较、不写最终报告、不创建状态文件；
-7. 父模型汇总后检查行情时点一致性，再按题材横向比较并选优；
-8. 环境不支持子代理时报告限制并询问是否允许串行；获准后才能降级并注明。
-
-脚本的排序、板块分和候选指标只提供事实，不得直接决定第二梯队；子代理结论也不能按数量或简单多数机械汇总，最终取舍由父模型完成。
 
 单股模式下，模型只对目标股相关的 1–3 个精确题材补板块扩散，只对目标股补新闻和资金；随后按价格承接、量能、筹码、题材、消息和市场六类证据，给出“继续持有 / 条件持有 / 不继续持有”。不得把高开上涨等同于健康，也不得用盘中部分量充当全天量能。盘中判断放量/缩量必须引用 `volume_pace_ratio` 或 `volume_vs_prev_day_same_time`；盘中资金只能写截至 T 时点的净额，不得与已完成交易日并列成连续统计。
 
@@ -101,7 +88,7 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 - `run_window`、`run_context`：`in/off` 与盘中快照、午间跟踪、窗口外跟踪、收盘复盘；
 - `board_permission`、`board_permission_excluded_count`：固定沪深主板权限及被排除的一/二板数量；
 - `suspension_filter`：停牌最高板、触发的行业/精确概念、连带排除数及逐股排除明细；
-- `rules`：脚本内置规则名称、三个规则开关及 `second_line`、`theme_score`、`market_gate` 口径；
+- `rules`：脚本内置规则名称、三个规则开关及 `theme_score`、`market_gate` 口径；
 - `market_gate`：`breadth_collapse`、`leader_collapse`、`retreat`、`retreat_confirmed`、`promotion_sample_time`、情绪状态、动作和数量上限；
 - `one_word_filter`：一字板排除数和逐股原因；保留候选仍在 `candidates`；
 - `report_path`：由 `data_date` 生成的 `report/打板候选/YYYY-MM-DD.md`；
@@ -114,7 +101,7 @@ python limit-hit/scripts/prepare_candidates.py --stock 日发精机 --compact
 - `mode_feedback`：昨日一进二、二进三的有效样本、停牌数、晋级率、高开率和平均开盘/收盘；
 - `themes`：题材聚合与板数结构；
 - `candidates`：所有当日 1/2 板候选及原始指标；
-- `open_gap_pct`：板块成分股今开相对昨收的涨跌幅；第二梯队窄池要求绝对值不超过 1%；
+- `open_gap_pct`：板块成分股今开相对昨收的涨跌幅；
 - `stock_review`：单股模式目标、当日状态、报价、量价、筹码、股东户数和数据限制；批量模式为 `null`；
 - `stock_review.intraday`：`session`、`session_progress_pct`、`volume_pace_ratio`、`volume_vs_prev_day_same_time`、`comparison_method`、`turnover_scope`；
 - `minutes_since_first_seal`、`minutes_since_last_seal`、`is_reseal`：判断是否刚封、刚回封或封板已久；
