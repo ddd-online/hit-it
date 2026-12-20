@@ -62,6 +62,16 @@ func TestMetricQualityAndHelpers(t *testing.T) {
 	}
 }
 
+func TestMetricQualityForDateRejectsCrossDateData(t *testing.T) {
+	source := "腾讯日K（换手率与成交额原始口径）"
+	if got := metricQualityForDate(source, nil, "2026-12-18", "2026-12-14"); got != "unavailable" {
+		t.Fatalf("cross-date metric quality=%q, want unavailable", got)
+	}
+	if got := metricQualityForDate(source, nil, "2026-12-14", "20261214"); got != "exact" {
+		t.Fatalf("target-date metric quality=%q, want exact", got)
+	}
+}
+
 func TestParseTencentKlineKeepsTurnoverAndAmount(t *testing.T) {
 	raw := []byte(`{"data":{"sh603163":{"qfqday":[["2026-12-18","59.58","64.79","64.79","59.58","27435.00",{},"2.74","17486.60",""]]}}}`)
 	bars, err := parseKlineDoc(raw, "sh603163")

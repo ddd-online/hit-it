@@ -1,11 +1,13 @@
 package prepare
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ddd-online/hit-it/hit-it-cli/internal/limitup"
 	"github.com/ddd-online/hit-it/hit-it-cli/internal/market"
@@ -268,5 +270,237 @@ func TestOneWordEvidenceKeepsRawZero(t *testing.T) {
 	if boardAmount == nil || *boardAmount != 0 || sealFund == nil || *sealFund != 1.29 ||
 		ratio != nil || overFloat == nil || *overFloat != 12.9 {
 		t.Fatalf("unexpected evidence: %v %v %v %v", boardAmount, sealFund, ratio, overFloat)
+	}
+}
+
+func TestBuildPayloadHistoricalBackfillUsesTargetDateOnly(t *testing.T) {
+	shanghai := time.FixedZone("Asia/Shanghai", 8*3600)
+	capturedCutoff := ""
+	deps := payloadDependencies{
+		now: func() time.Time {
+			return time.Date(2026, 12, 20, 22, 56, 0, 0, shanghai)
+		},
+		fetchCurrentDay: func(context.Context, string) (*limitup.LimitUpPayload, error) {
+			return &limitup.LimitUpPayload{
+				BaseDate:           "20261214",
+				HistoricalBackfill: true,
+				DataAvailable:      true,
+				OneWord:            map[string]*bool{"sh600126": pb(false)},
+				Overview: limitup.Overview{
+					ZtCount: 1, MaxBoard: pi(1), BoardCounts: map[string]int{"1": 1},
+				},
+				ZtRows: []limitup.PoolRow{{
+					Code: "sh600126", Name: "杭钢股份", Themes: []string{"钢铁"},
+					Industry: "钢铁", BoardCount: pi(1), ZtStat: "1天1板",
+					Price: pf(10.05), Pct: pf(10), AmountYi: pf(8.19), FloatCapYi: pf(221),
+					TurnoverPct: pf(1), FirstSeal: "09:25:00", LastSeal: "09:25:00",
+					BreakCount: pi(0), SealFundYi: pf(2.45),
+				}},
+			}, nil
+		},
+		hydrateThemes: func(context.Context, []limitup.PoolRow) error { return nil },
+		fetchMetrics: func(_ context.Context, _ []string, cutoff string, _, _ int) market.MetricsPayload {
+			capturedCutoff = cutoff
+			return market.MetricsPayload{Rows: []market.MetricRow{{
+				Code: "sh600126", DataDate: "2026-12-14", OneWord: true,
+				Last: &market.MetricLast{
+					Open: pf(10.05), High: pf(10.05), Low: pf(10.05), Close: pf(10.05),
+					AmountYuan: pf(177000000), TurnoverPct: pf(1),
+				},
+				Quality: "exact", Source: "腾讯日K（换手率与成交额原始口径）",
+				Chips: &market.ChipDistribution{DataDate: "2026-12-14", CurrentPrice: 10.05},
+			}}}
+		},
+	}
+
+	payload, err := buildPayload(context.Background(), "20261214", deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capturedCutoff != "2026-12-14" {
+		t.Fatalf("metrics cutoff=%q, want target date 2026-12-14", capturedCutoff)
+	}
+	if !payload.HistoricalBackfill || payload.QuoteDate != nil || payload.QuoteTime != nil {
+		t.Fatalf("historical quote metadata mismatch: %+v", payload)
+	}
+	if len(payload.Stocks) != 1 {
+		t.Fatalf("stocks=%d", len(payload.Stocks))
+	}
+	stock := payload.Stocks[0]
+	if stock.OneWord == nil || !*stock.OneWord {
+		t.Fatalf("historical one_word must come from target-day K-line: %v", stock.OneWord)
+	}
+	if stock.BoardAmountYi == nil || *stock.BoardAmountYi != 1.77 ||
+		stock.SealFundRatioPct == nil || *stock.SealFundRatioPct != 138.42 {
+		t.Fatalf("target-day board evidence mismatch: amount=%v ratio=%v",
+			stock.BoardAmountYi, stock.SealFundRatioPct)
+	}
+	if stock.MinutesSinceFirstSeal == nil || *stock.MinutesSinceFirstSeal != 335 ||
+		stock.MinutesSinceLastSeal == nil || *stock.MinutesSinceLastSeal != 335 {
+		t.Fatalf("minutes must use target-day close: first=%v last=%v",
+			stock.MinutesSinceFirstSeal, stock.MinutesSinceLastSeal)
+	}
+	if payload.MetricQualitySummary["exact"] != 1 || len(payload.MetricQualitySummary) != 1 {
+		t.Fatalf("quality summary mismatch: %+v", payload.MetricQualitySummary)
+	}
+	limitations := strings.Join(payload.Limitations, "；")
+	if !strings.Contains(limitations, "历史回补") || !strings.Contains(limitations, "行情时间未获取") {
+		t.Fatalf("historical limitations missing: %s", limitations)
+	}
+
+	sector := CollectSectorSnapshot(context.Background(), payload)
+	if sector == nil || len(sector.Rows) != 0 || sector.QuoteTime != nil {
+		t.Fatalf("historical report must not use current sector snapshot: %+v", sector)
+	}
+
+	text := RenderDataReport(payload, sector)
+	if !strings.Contains(text, "行情时间：未获取\n") || strings.Contains(text, "未获取 未获取") {
+		t.Fatalf("historical quote time header mismatch:\n%s", text)
+	}
+	if !strings.Contains(text, "历史回补：目标交易日题材板块行情未获取") ||
+		!strings.Contains(text, "| sh600126 | 杭钢股份 | 是 | 1.77亿 | 2.45亿 | 138.42% |") {
+		t.Fatalf("historical report content mismatch:\n%s", text)
+	}
+
+	baseDir := t.TempDir()
+	if _, err := WriteDataReport(payload, sector, baseDir); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(baseDir, "report", "涨停复盘", "数据", "JSON", "2026-12-14.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive DataFile
+	if err := json.Unmarshal(raw, &archive); err != nil {
+		t.Fatal(err)
+	}
+	if !archive.Payload.HistoricalBackfill || archive.Payload.QuoteDate != nil || archive.Payload.QuoteTime != nil ||
+		archive.Payload.Stocks[0].Metrics.DataDate != "2026-12-14" ||
+		archive.SectorSnapshot == nil || len(archive.SectorSnapshot.Rows) != 0 {
+		t.Fatalf("historical JSON archive mismatch: %+v", archive)
+	}
+}
+
+func TestBuildPayloadCurrentDayKeepsRealtimeEvidence(t *testing.T) {
+	shanghai := time.FixedZone("Asia/Shanghai", 8*3600)
+	capturedCutoff := ""
+	deps := payloadDependencies{
+		now: func() time.Time {
+			return time.Date(2026, 12, 18, 15, 5, 0, 0, shanghai)
+		},
+		fetchCurrentDay: func(context.Context, string) (*limitup.LimitUpPayload, error) {
+			return &limitup.LimitUpPayload{
+				BaseDate:      "20261218",
+				DataAvailable: true,
+				QuoteDate:     strp("20261218"),
+				QuoteTime:     strp("2026-12-18 15:00:00"),
+				OneWord:       map[string]*bool{"sh600126": pb(false)},
+				Overview:      limitup.Overview{ZtCount: 1, MaxBoard: pi(1), BoardCounts: map[string]int{"1": 1}},
+				ZtRows: []limitup.PoolRow{{
+					Code: "sh600126", Name: "杭钢股份", Themes: []string{"钢铁"},
+					BoardCount: pi(1), Price: pf(10.05), Pct: pf(10), AmountYi: pf(8.19),
+					FloatCapYi: pf(221), FirstSeal: "09:35:00", LastSeal: "09:40:00",
+					BreakCount: pi(0), SealFundYi: pf(2.45),
+				}},
+			}, nil
+		},
+		hydrateThemes: func(context.Context, []limitup.PoolRow) error { return nil },
+		fetchMetrics: func(_ context.Context, _ []string, cutoff string, _, _ int) market.MetricsPayload {
+			capturedCutoff = cutoff
+			return market.MetricsPayload{Rows: []market.MetricRow{{
+				Code: "sh600126", DataDate: "2026-12-18", OneWord: false,
+				Last: &market.MetricLast{
+					Open: pf(9.2), High: pf(10.05), Low: pf(9.2), Close: pf(10.05),
+					AmountYuan: pf(819000000),
+				},
+				Quality: "exact",
+			}}}
+		},
+	}
+
+	payload, err := buildPayload(context.Background(), "20261218", deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capturedCutoff != "2026-12-18" || payload.HistoricalBackfill {
+		t.Fatalf("current-day path changed: cutoff=%q historical=%v", capturedCutoff, payload.HistoricalBackfill)
+	}
+	if payload.QuoteDate == nil || *payload.QuoteDate != "20261218" ||
+		payload.QuoteTime == nil || *payload.QuoteTime != "2026-12-18 15:00:00" {
+		t.Fatalf("current quote metadata missing: %+v", payload)
+	}
+	stock := payload.Stocks[0]
+	if stock.OneWord == nil || *stock.OneWord {
+		t.Fatalf("current-day one_word must retain realtime quote evidence: %v", stock.OneWord)
+	}
+	if stock.MinutesSinceFirstSeal == nil || *stock.MinutesSinceFirstSeal != 330 ||
+		stock.MinutesSinceLastSeal == nil || *stock.MinutesSinceLastSeal != 325 {
+		t.Fatalf("current-day minutes mismatch: first=%v last=%v",
+			stock.MinutesSinceFirstSeal, stock.MinutesSinceLastSeal)
+	}
+	text := RenderDataReport(payload, nil)
+	if !strings.Contains(text, "行情时间：20261218 2026-12-18 15:00:00") ||
+		strings.Contains(text, "历史回补") {
+		t.Fatalf("current-day report header/limitations mismatch:\n%s", text)
+	}
+}
+
+func TestBuildPayloadRejectsCrossDateMetrics(t *testing.T) {
+	shanghai := time.FixedZone("Asia/Shanghai", 8*3600)
+	deps := payloadDependencies{
+		now: func() time.Time {
+			return time.Date(2026, 12, 20, 22, 56, 0, 0, shanghai)
+		},
+		fetchCurrentDay: func(context.Context, string) (*limitup.LimitUpPayload, error) {
+			return &limitup.LimitUpPayload{
+				BaseDate:           "20261214",
+				HistoricalBackfill: true,
+				DataAvailable:      true,
+				Overview:           limitup.Overview{ZtCount: 1, MaxBoard: pi(1), BoardCounts: map[string]int{"1": 1}},
+				ZtRows: []limitup.PoolRow{{
+					Code: "sz000721", Name: "西安饮食", Themes: []string{"餐饮"},
+					BoardCount: pi(1), Price: pf(10.05), Pct: pf(10), AmountYi: pf(1.77),
+					FloatCapYi: pf(50), FirstSeal: "09:35:00", LastSeal: "09:35:00",
+					BreakCount: pi(0), SealFundYi: pf(0.5),
+				}},
+			}, nil
+		},
+		hydrateThemes: func(context.Context, []limitup.PoolRow) error { return nil },
+		fetchMetrics: func(context.Context, []string, string, int, int) market.MetricsPayload {
+			return market.MetricsPayload{Rows: []market.MetricRow{{
+				Code: "sz000721", DataDate: "2026-12-18", OneWord: true, Quality: "exact",
+				Last: &market.MetricLast{
+					Open: pf(9), High: pf(10.43), Low: pf(8.88), Close: pf(10.43),
+					AmountYuan: pf(819000000),
+				},
+				Chips: &market.ChipDistribution{DataDate: "2026-12-18", CurrentPrice: 10.43},
+			}}}
+		},
+	}
+
+	payload, err := buildPayload(context.Background(), "20261214", deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock := payload.Stocks[0]
+	if stock.Metrics.Quality != "unavailable" || stock.Metrics.Last != nil || stock.Metrics.Chips != nil {
+		t.Fatalf("cross-date metrics leaked into payload: %+v", stock.Metrics)
+	}
+	if stock.OneWord != nil {
+		t.Fatalf("cross-date K-line must not decide one_word: %v", stock.OneWord)
+	}
+	if stock.BoardAmountYi == nil || *stock.BoardAmountYi != 1.77 {
+		t.Fatalf("board amount must fall back to target-day pool: %v", stock.BoardAmountYi)
+	}
+	if payload.MetricQualitySummary["unavailable"] != 1 || payload.MetricQualitySummary["exact"] != 0 {
+		t.Fatalf("cross-date quality must not be exact: %+v", payload.MetricQualitySummary)
+	}
+	limitations := strings.Join(payload.Limitations, "；")
+	if !strings.Contains(limitations, "1 只股票未获取到目标交易日日K") {
+		t.Fatalf("historical metric limitation missing: %s", limitations)
+	}
+	text := RenderDataReport(payload, nil)
+	if strings.Contains(text, "10.43") || !strings.Contains(text, "日K未获取到目标交易日数据") {
+		t.Fatalf("cross-date values leaked into report:\n%s", text)
 	}
 }

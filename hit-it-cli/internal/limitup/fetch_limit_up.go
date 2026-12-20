@@ -132,6 +132,7 @@ type IndustryPromotion struct {
 type LimitUpPayload struct {
 	BaseDate             string               `json:"base_date"`
 	PrevDate             string               `json:"prev_date"`
+	HistoricalBackfill   bool                 `json:"historical_backfill,omitempty"`
 	QuoteDate            *string              `json:"quote_date"`
 	QuoteTime            *string              `json:"quote_time"`
 	DataAvailable        bool                 `json:"data_available"`
@@ -328,6 +329,17 @@ func latestQuoteDate(ctx context.Context) string {
 		return quote.QuoteDate
 	}
 	return ""
+}
+
+func compactDateKey(value string) string {
+	value = strings.TrimSpace(value)
+	return strings.ReplaceAll(value, "-", "")
+}
+
+func isHistoricalBackfill(targetDate, latestDate string) bool {
+	target := compactDateKey(targetDate)
+	latest := compactDateKey(latestDate)
+	return len(target) == 8 && len(latest) == 8 && allDigits(target) && allDigits(latest) && target < latest
 }
 
 func resolveCurrentDate(ctx context.Context, dateArg string) (time.Time, *poolResponse, map[string]any) {
@@ -1130,13 +1142,27 @@ func FetchCurrentDay(ctx context.Context, dateArg string) (*LimitUpPayload, erro
 	zt := normalizeRawPool(basePayload.Pool)
 	zb := normalizeRawPool(related["zb"].Pool)
 	dt := normalizeRawPool(related["dt"].Pool)
-	quotes := fetchLimitQuotes(ctx, zt, nil)
-	quoteDate := resolveQuoteDate(quotes)
-	quoteTime := resolveQuoteTime(quotes)
-	oneWord := oneWordCheck(zt, quotes)
-	return buildCurrentDayPayload(
+	latestDate, _ := status["qdate"].(string)
+	historical := isHistoricalBackfill(baseStr, latestDate)
+	var quoteDate, quoteTime *string
+	oneWord := map[string]*bool{}
+	if !historical {
+		quotes := fetchLimitQuotes(ctx, zt, nil)
+		quoteDate = resolveQuoteDate(quotes)
+		quoteTime = resolveQuoteTime(quotes)
+		if quoteDate != nil && isHistoricalBackfill(baseStr, *quoteDate) {
+			historical = true
+			quoteDate = nil
+			quoteTime = nil
+		} else {
+			oneWord = oneWordCheck(zt, quotes)
+		}
+	}
+	payload := buildCurrentDayPayload(
 		&baseStr, quoteDate, quoteTime, available, notes, zt, zb, dt, oneWord,
-	), nil
+	)
+	payload.HistoricalBackfill = historical
+	return payload, nil
 }
 
 func FetchLimitUp(ctx context.Context, opts LimitUpOptions) (*LimitUpPayload, error) {

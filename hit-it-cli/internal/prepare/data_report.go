@@ -96,6 +96,20 @@ func fmtCodeList(values []string) string {
 	return strings.Join(values, ",")
 }
 
+func fmtQuoteDateTime(quoteDate, quoteTime *string) string {
+	parts := make([]string, 0, 2)
+	if quoteDate != nil && strings.TrimSpace(*quoteDate) != "" {
+		parts = append(parts, strings.TrimSpace(*quoteDate))
+	}
+	if quoteTime != nil && strings.TrimSpace(*quoteTime) != "" {
+		parts = append(parts, strings.TrimSpace(*quoteTime))
+	}
+	if len(parts) == 0 {
+		return "未获取"
+	}
+	return strings.Join(parts, " ")
+}
+
 func fmtMappingInt(values map[string]int) string {
 	if len(values) == 0 {
 		return "无"
@@ -189,7 +203,7 @@ func RenderDataReport(payload *PreparePayload, sectorSnapshot *SectorSnapshot) s
 	line("# A 股涨停复盘数据报告 · %s\n", payload.DataDate)
 	line("数据日期：%s\n", payload.DataDate)
 	line("执行时间：%s\n", fmtText(payload.GeneratedAt))
-	line("行情时间：%s %s\n", textOr(payload.QuoteDate), textOr(payload.QuoteTime))
+	line("行情时间：%s\n", fmtQuoteDateTime(payload.QuoteDate, payload.QuoteTime))
 	line("运行口径：%s（%s）\n", fmtText(payload.RunContext), fmtText(payload.RunWindow))
 	line("数据范围：%s\n", fmtText(payload.DataScope))
 
@@ -210,7 +224,16 @@ func RenderDataReport(payload *PreparePayload, sectorSnapshot *SectorSnapshot) s
 		}
 	}
 	if sectorSnapshot == nil || len(sectorSnapshot.Rows) == 0 {
-		limitations = append(limitations, "题材板块行情未获取")
+		missingSectorNote := false
+		for _, item := range limitations {
+			if strings.Contains(item, "题材板块行情未获取") {
+				missingSectorNote = true
+				break
+			}
+		}
+		if !missingSectorNote {
+			limitations = append(limitations, "题材板块行情未获取")
+		}
 	} else if sectorHasMissing10(sectorSnapshot) {
 		limitations = append(limitations, "题材板块 10 日涨幅存在未获取项")
 	}

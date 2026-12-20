@@ -22,7 +22,7 @@ func NewRootCommand() *cobra.Command {
 		Short:         "A 股涨停复盘数据与报告命令行",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Version:       "1.11.0",
+		Version:       "1.11.1",
 	}
 	root.AddCommand(
 		newSaveLimitPoolCommand(),

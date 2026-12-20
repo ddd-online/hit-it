@@ -130,6 +130,24 @@ func TestMarketClosedUsesShanghaiTime(t *testing.T) {
 	}
 }
 
+func TestHistoricalBackfillDateDetection(t *testing.T) {
+	if !isHistoricalBackfill("20261214", "20261218") {
+		t.Fatal("earlier target date must be detected as historical backfill")
+	}
+	if !isHistoricalBackfill("20261214", "2026-12-18") {
+		t.Fatal("mixed date formats must be normalized before comparison")
+	}
+	if isHistoricalBackfill("20261218", "20261218") {
+		t.Fatal("latest target date is not historical backfill")
+	}
+	if isHistoricalBackfill("20261218", "20261214") {
+		t.Fatal("target date later than latest quote must not be historical backfill")
+	}
+	if isHistoricalBackfill("20261218", "") {
+		t.Fatal("missing latest quote date must not force historical backfill")
+	}
+}
+
 func TestSavedPreviousPoolExactDateAndNoOverwrite(t *testing.T) {
 	temp := t.TempDir()
 	dir := filepath.Join(temp, "report", "涨停池")

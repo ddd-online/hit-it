@@ -95,6 +95,7 @@ type PreparePayload struct {
 	RunWindow            string                 `json:"run_window"`
 	RunContext           string                 `json:"run_context"`
 	DataDate             string                 `json:"data_date"`
+	HistoricalBackfill   bool                   `json:"historical_backfill,omitempty"`
 	ReportPath           string                 `json:"report_path"`
 	DataReportPath       string                 `json:"data_report_path"`
 	DataJSONPath         string                 `json:"data_json_path"`

@@ -46,6 +46,7 @@ type CompactPayload struct {
 	RunWindow            string         `json:"run_window"`
 	RunContext           string         `json:"run_context"`
 	DataDate             string         `json:"data_date"`
+	HistoricalBackfill   bool           `json:"historical_backfill,omitempty"`
 	QuoteDate            *string        `json:"quote_date"`
 	QuoteTime            *string        `json:"quote_time"`
 	DataScope            string         `json:"data_scope"`
@@ -107,6 +108,7 @@ func BuildCompactPayload(payload *PreparePayload) *CompactPayload {
 		RunWindow:            payload.RunWindow,
 		RunContext:           payload.RunContext,
 		DataDate:             payload.DataDate,
+		HistoricalBackfill:   payload.HistoricalBackfill,
 		QuoteDate:            payload.QuoteDate,
 		QuoteTime:            payload.QuoteTime,
 		DataScope:            payload.DataScope,

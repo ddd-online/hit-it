@@ -15,6 +15,24 @@ import (
 
 const dataScope = "数据日期当日的全部涨停股、炸板池、跌停池、股票题材与对应板块行情；不含其他交易日数据；采集层不按板块、板数、ST、停牌、一字板、题材或指标阈值过滤"
 
+const missingTargetMetricNote = "日K未获取到目标交易日数据"
+
+type payloadDependencies struct {
+	now             func() time.Time
+	fetchCurrentDay func(context.Context, string) (*limitup.LimitUpPayload, error)
+	hydrateThemes   func(context.Context, []limitup.PoolRow) error
+	fetchMetrics    func(context.Context, []string, string, int, int) market.MetricsPayload
+}
+
+func defaultPayloadDependencies() payloadDependencies {
+	return payloadDependencies{
+		now:             time.Now,
+		fetchCurrentDay: limitup.FetchCurrentDay,
+		hydrateThemes:   hydrateThemes,
+		fetchMetrics:    market.FetchStockMetrics,
+	}
+}
+
 func BuildReportPath(dataDate string) string {
 	return filepath.Join(mustCwd(), "report", "涨停复盘", dataDate+".md")
 }
@@ -196,6 +214,17 @@ func minutesSince(snapshot time.Time, clock string) *int {
 	return &minutes
 }
 
+func reportReferenceTime(snapshot time.Time, dataDate string, historical bool) time.Time {
+	if !historical {
+		return snapshot
+	}
+	day, err := time.ParseInLocation("2006-01-02", compactToISO(dataDate), snapshot.Location())
+	if err != nil {
+		return snapshot
+	}
+	return time.Date(day.Year(), day.Month(), day.Day(), 15, 0, 0, 0, snapshot.Location())
+}
+
 func oneWordEvidence(row limitup.PoolRow, isOneWord *bool, amountYuan *float64) (*float64, *float64, *float64, *float64) {
 	boardAmount := row.AmountYi
 	if amountYuan != nil {
@@ -213,9 +242,31 @@ func oneWordEvidence(row limitup.PoolRow, isOneWord *bool, amountYuan *float64) 
 	return boardAmount, sealFund, ratio, overFloat
 }
 
+func metricForTargetDate(metric market.MetricRow, dataDate string) (market.MetricRow, bool, string) {
+	targetDate := compactToISO(strings.TrimSpace(dataDate))
+	actualDate := compactToISO(strings.TrimSpace(metric.DataDate))
+	if actualDate != "" && actualDate != targetDate {
+		return market.MetricRow{Code: metric.Code, Quality: "unavailable"}, false, missingTargetMetricNote
+	}
+	if metric.Last == nil || metric.Quality == "unavailable" {
+		if metric.Quality == "" {
+			metric.Quality = "unavailable"
+		}
+		return metric, false, "日K或筹码未获取"
+	}
+	if actualDate == "" {
+		return market.MetricRow{Code: metric.Code, Quality: "unavailable"}, false, missingTargetMetricNote
+	}
+	return metric, true, ""
+}
+
 func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) {
-	snapshot := time.Now().In(time.FixedZone("Asia/Shanghai", 8*3600))
-	limitPayload, err := limitup.FetchCurrentDay(ctx, dateArg)
+	return buildPayload(ctx, dateArg, defaultPayloadDependencies())
+}
+
+func buildPayload(ctx context.Context, dateArg string, deps payloadDependencies) (*PreparePayload, error) {
+	snapshot := deps.now().In(time.FixedZone("Asia/Shanghai", 8*3600))
+	limitPayload, err := deps.fetchCurrentDay(ctx, dateArg)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +275,7 @@ func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) 
 	}
 	dataDate := compactToISO(limitPayload.BaseDate)
 	currentRows := append([]limitup.PoolRow(nil), limitPayload.ZtRows...)
-	if err := hydrateThemes(ctx, currentRows); err != nil {
+	if err := deps.hydrateThemes(ctx, currentRows); err != nil {
 		return nil, err
 	}
 	themes := themeSummary(currentRows)
@@ -233,22 +284,30 @@ func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) 
 	for _, row := range currentRows {
 		codes = append(codes, row.Code)
 	}
-	metricPayload := market.FetchStockMetrics(ctx, codes, "", 120, 12)
+	metricPayload := deps.fetchMetrics(ctx, codes, dataDate, 120, 12)
 	metricByCode := make(map[string]market.MetricRow)
 	for _, row := range metricPayload.Rows {
 		metricByCode[row.Code] = row
 	}
 
+	historical := limitPayload.HistoricalBackfill
+	minuteReference := reportReferenceTime(snapshot, dataDate, historical)
 	stocks := make([]PrepareStock, 0, len(currentRows))
 	quality := map[string]int{}
+	missingMetricCount := 0
 	for _, row := range currentRows {
-		metric := metricByCode[row.Code]
+		metric, metricUsable, metricNote := metricForTargetDate(metricByCode[row.Code], dataDate)
 		var oneWord *bool
-		if value, ok := limitPayload.OneWord[row.Code]; ok {
+		if historical {
+			if metricUsable {
+				value := metric.OneWord
+				oneWord = &value
+			}
+		} else if value, ok := limitPayload.OneWord[row.Code]; ok {
 			oneWord = value
 		}
 		var amountYuan *float64
-		if metric.Last != nil {
+		if metricUsable && metric.Last != nil {
 			amountYuan = metric.Last.AmountYuan
 		}
 		if amountYuan == nil && row.AmountYi != nil {
@@ -262,8 +321,11 @@ func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) 
 		}
 		quality[metricQuality]++
 		dataNotes := make([]string, 0)
-		if metric.Error != "" || metric.Last == nil {
-			dataNotes = append(dataNotes, "日K或筹码未获取")
+		if metricNote != "" {
+			dataNotes = append(dataNotes, metricNote)
+			if metricNote == missingTargetMetricNote {
+				missingMetricCount++
+			}
 		}
 		stocks = append(stocks, PrepareStock{
 			Code:                  row.Code,
@@ -286,15 +348,24 @@ func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) 
 			BoardAmountYi:         boardAmount,
 			SealFundRatioPct:      ratio,
 			SealFundOverFloatPct:  overFloat,
-			MinutesSinceFirstSeal: minutesSince(snapshot, row.FirstSeal),
-			MinutesSinceLastSeal:  minutesSince(snapshot, row.LastSeal),
+			MinutesSinceFirstSeal: minutesSince(minuteReference, row.FirstSeal),
+			MinutesSinceLastSeal:  minutesSince(minuteReference, row.LastSeal),
 			IsReseal:              row.Break() != nil && *row.Break() > 0,
 			Metrics:               metric,
 			DataNotes:             dataNotes,
 		})
 	}
 
+	quoteDate := limitPayload.QuoteDate
+	quoteTime := limitPayload.QuoteTime
+	if historical {
+		quoteDate = nil
+		quoteTime = nil
+	}
 	marketContext := buildMarketContext(limitPayload)
+	if historical {
+		marketContext.QuoteTime = nil
+	}
 	window := runWindowState(snapshot)
 	contextName := runContext(snapshot)
 	limitations := []string{
@@ -306,6 +377,16 @@ func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) 
 	}
 	if quality["degraded"] > 0 {
 		limitations = append(limitations, fmt.Sprintf("%d 只股票的换手率与筹码使用近似值，筹码结构只能作为降级证据", quality["degraded"]))
+	}
+	if historical {
+		limitations = append(limitations,
+			"历史回补：目标交易日早于最新行情日，行情时间未获取",
+			"历史回补：个股量价、均线、涨跌与筹码按目标交易日日K截断",
+			"历史回补：目标交易日题材板块行情未获取",
+		)
+	}
+	if missingMetricCount > 0 {
+		limitations = append(limitations, fmt.Sprintf("%d 只股票未获取到目标交易日日K", missingMetricCount))
 	}
 	if window == "off" && contextName != "收盘复盘" {
 		limitations = append(limitations, "当前运行窗口为 off；数据为窗口外快照，需结合行情时间解读")
@@ -329,11 +410,12 @@ func BuildPayload(ctx context.Context, dateArg string) (*PreparePayload, error) 
 		RunWindow:            window,
 		RunContext:           contextName,
 		DataDate:             dataDate,
+		HistoricalBackfill:   historical,
 		ReportPath:           reportPath,
 		DataReportPath:       dataReportPath,
 		DataJSONPath:         dataJSONPath,
-		QuoteDate:            limitPayload.QuoteDate,
-		QuoteTime:            limitPayload.QuoteTime,
+		QuoteDate:            quoteDate,
+		QuoteTime:            quoteTime,
 		DataScope:            dataScope,
 		CurrentSource:        firstNonEmpty(limitPayload.Note, "东方财富 push2ex 涨停池 + 腾讯行情"),
 		MarketContext:        marketContext,

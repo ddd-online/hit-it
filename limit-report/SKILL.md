@@ -42,6 +42,7 @@ limit-report/scripts/hit-it-cli.exe prepare-candidates --date YYYYMMDD --write-d
 - 同一数据日同步生成 `report/涨停复盘/数据/JSON/<data_date>.json`。
 - 数据报告包含市场概览、行业统计、最高板≥2的题材聚合、题材板块行情、全部当日涨停股、量价趋势、筹码推演、一字板原始字段和数据质量。
 - 数据报告写当日事实、派生指标、口径限制与缺失状态。
+- 指定早于最新行情日的交易日时，脚本按目标交易日截断个股指标、用目标日 K 线判断一字板；目标日行情时间与板块快照写“未获取”，并在数据限制中标明“历史回补”。
 - 需要审计脚本输出时使用 `hit-it-cli.exe prepare-candidates --json` 或 `--compact`，结果用于数据阶段排查。
 
 ## 阶段二：多报告输入与决策

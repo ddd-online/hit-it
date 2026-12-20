@@ -62,6 +62,23 @@ func metricQuality(source string, limitations []string) string {
 	return "degraded"
 }
 
+func normalizeISODate(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) == 8 && !strings.Contains(value, "-") {
+		return value[:4] + "-" + value[4:6] + "-" + value[6:]
+	}
+	return value
+}
+
+func metricQualityForDate(source string, limitations []string, dataDate, cutoff string) string {
+	expected := normalizeISODate(cutoff)
+	actual := normalizeISODate(dataDate)
+	if expected != "" && actual != expected {
+		return "unavailable"
+	}
+	return metricQuality(source, limitations)
+}
+
 func roundPointer(value float64, digits int) *float64 {
 	return Round(value, digits)
 }
@@ -70,9 +87,13 @@ func BuildStockMetrics(ctx context.Context, code, cutoff string, days int) Metri
 	bars, source, limitations := FetchStructureKline(ctx, code, days, cutoff)
 	bars = FilterBars(bars, cutoff)
 	if len(bars) == 0 {
-		return MetricRow{Code: code, Error: "未获取到日K"}
+		return MetricRow{Code: code, Error: "未获取到日K", Quality: "unavailable"}
 	}
 	day := bars[len(bars)-1]
+	expectedDate := normalizeISODate(cutoff)
+	if expectedDate != "" && normalizeISODate(day.Date) != expectedDate {
+		return MetricRow{Code: code, Error: "未获取到目标交易日日K", Quality: "unavailable"}
+	}
 	var previous *KlineBar
 	if len(bars) > 1 {
 		previous = &bars[len(bars)-2]
@@ -157,7 +178,7 @@ func BuildStockMetrics(ctx context.Context, code, cutoff string, days int) Metri
 		OneWord:       oneWord,
 		Chips:         ComputeChipDistribution(bars, day.Close),
 		Source:        source,
-		Quality:       metricQuality(source, limitations),
+		Quality:       metricQualityForDate(source, limitations, day.Date, cutoff),
 		Limitations:   limitations,
 	}
 }

@@ -18,6 +18,10 @@ func CollectSectorSnapshot(ctx context.Context, payload *PreparePayload) *Sector
 		Themes:       themes,
 		FieldQuality: map[string]sector.BoardFieldQuality{},
 	}
+	if payload.HistoricalBackfill {
+		snapshot.Limitations = []string{"历史回补：目标交易日题材板块行情未获取"}
+		return snapshot
+	}
 	if len(themes) == 0 {
 		snapshot.Limitations = []string{"无精确题材，未请求题材板块行情"}
 		return snapshot
