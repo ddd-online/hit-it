@@ -1,211 +1,177 @@
 # hit-it
 
-面向 A 股短线结构分析的自包含项目，提供 `limit-hit`、`leader-hit` 两个 Codex skill、运行期取数脚本和单元测试。
+面向 A 股短线结构复盘的自包含项目，提供 Go 编写的 `hit-it-cli`、`limit-report` 涨停复盘 Codex skill 和单元测试。
 
-- `limit-hit`：筛选一进二、二进三打板候选，也可按名称或代码审视单股是否继续持有；
-- `leader-hit`：筛选低位建仓完成、洗盘中、待启动或刚启动且尚未高位的沪深主板股票。
+- `hit-it-cli`：Cobra 命令行入口，替代原 Python 取数与报告脚本。
+- `limit-report`：按“数据 -> 决策 -> 报告”生成盘中与收盘涨停复盘。
 
-项目不负责资金分配、仓位管理或账户下单。所有报告均不构成投资建议。
+所有报告均不构成投资建议。
 
-当前版本：1.7.5 · [查看发布记录](https://github.com/ddd-online/hit-it/releases)
+当前版本：1.11.0
 
 ## 能力边界
 
-- 打板名单只处理当日已经涨停后的 `1→2`、`2→3`；三板及以上、跌停反核不进入打板名单。
-- 单股持仓审视只支持沪深主板，不要求当日涨停；可检查价格承接、量能、筹码、题材、消息和市场环境。
-- 默认最多保留 3 个题材，一个题材最多进入一只可打板候选。
-- 打板名单状态为“可打板 / 排除”；单股持仓结论为“继续持有 / 条件持有 / 不继续持有”。
-- 消息无法核验的股票直接排除。
+- 采集层只取数、聚合、计算派生指标和标注数据质量，不设置数值门槛、评分表、情绪否决或候选过滤。
+- 数据阶段生成固定模板的单日数据报告：`report/涨停复盘/数据/<data_date>.md`（供 SKILL）和 `report/涨停复盘/数据/JSON/<data_date>.json`（供 CLI）。
+- 单日数据报告只包含目标交易日当日的涨停、炸板、跌停、最高板≥2的题材聚合、题材板块行情、全部当日涨停股量价/筹码/一字板字段与数据质量，不混入其他交易日数据。
+- 决策阶段只使用当前单日 Markdown 数据报告、当前日向前最多 5 个交易日的 Markdown 数据报告、`compare-reports --date ...` 多报告对比输出和模型自行检索的消息面，不直接调用其他行情子命令或直接读取数据 JSON。
+- 个股最终状态只能是“可打板 / 排除”，不创建观察池。
+- 不输出推荐板块或板块内候选股票；生命周期只保留阶段、龙头与健康度。
 
 ## 目录结构
 
 ```text
 hit-it/
-├── limit-hit/
-│   ├── SKILL.md
-│   ├── agents/openai.yaml
-│   ├── references/
-│   └── scripts/
-├── leader-hit/
-│   ├── SKILL.md
-│   ├── agents/openai.yaml
-│   ├── references/
-│   └── scripts/
-└── tests/
+├── hit-it-cli/
+│   ├── main.go
+│   ├── go.mod
+│   ├── go.sum
+│   └── internal/
+│       ├── cli/       # Cobra 命令入口
+│       ├── httpc/     # 强制直连 HTTP 客户端
+│       ├── market/    # 行情、日K、筹码、资金流、新闻
+│       ├── sector/    # 板块行情与成分股
+│       ├── limitup/   # 涨停池、历史池、保存与复用
+│       ├── comparison/# 多份单日数据报告对比
+│       └── prepare/   # 数据装配与数据报告渲染
+└── limit-report/
+    ├── SKILL.md
+    ├── agents/openai.yaml
+    ├── references/
+    └── scripts/hit-it-cli.exe
 ```
 
-`limit-hit/SKILL.md` 和 `leader-hit/SKILL.md` 分别是两个运行入口。各自的 `references/` 只提供运行期筛选细则和报告模板。
+`limit-report/SKILL.md` 是唯一业务入口，其 `references/` 提供数据报告模板、决策参考、生命周期观察框架、运行边界和固定主报告模板。
 
-## 环境要求
+## 环境与构建
 
-- Python 3。
-- 可访问东方财富、腾讯、新浪和同花顺公开接口。
-- 只使用 Python 标准库，不需要安装第三方包或配置 API 密钥。
+- Go 1.26+。
+- 目标平台：Windows amd64。
+- 依赖：`github.com/spf13/cobra`、`golang.org/x/text`。
 
-运行期脚本强制直连并绕过系统代理。网络层和跨源兜底逻辑位于 `limit-hit/scripts/http_util.py` 与 `limit-hit/scripts/fallback_sources.py`。
+从 `hit-it-cli` 模块编译到技能目录：
+
+```powershell
+Push-Location hit-it-cli
+go build -trimpath -ldflags "-s -w" -o ..\limit-report\scripts\hit-it-cli.exe .
+Pop-Location
+```
+
+运行期强制直连并绕过系统代理，网络层位于 `internal/httpc`。
 
 ## 快速开始
 
-项目根目录适合开发和测试；实际候选报告和涨停池文件从当前工作目录读写。因此生成交易工作区报告时，应先进入目标工作区，再调用本项目的脚本。板块权限固定为沪深主板。
+项目根目录适合开发和测试；实际报告和涨停池文件从当前工作目录读写。生成复盘报告前先进入目标工作区。
 
-PowerShell 示例：
-
-```powershell
-cd <目标交易工作区>
-python D:\github\hit-it\limit-hit\scripts\save_limit_pool.py
-python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --compact
-```
-
-规则固定内聚在 `prepare_candidates.py`，直接运行即可：
+进入目标工作区后生成目标交易日单日数据报告：
 
 ```powershell
-python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --compact
+cd <目标工作区>
+limit-report\scripts\hit-it-cli.exe prepare-candidates --write-data-report
+limit-report\scripts\hit-it-cli.exe prepare-candidates --date YYYYMMDD --write-data-report
 ```
 
-固定规则允许可核验且有板上成交的一字板进入比较，关闭仅由跌停家数触发的宽度崩塌否决，并在偏弱市场对题材强度 ≥80 的候选使用 80/79 结构分门槛。正常最高板天地板、跌停或行情缺失仍不可关闭。
-
-指定股票名称或代码做持仓审视：
-
-```powershell
-python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --stock 002520 --compact
-python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --stock 日发精机 --json
-```
-
-单股报告写入 `report/个股审视/<data_date>_<code>.md`。盘中量能会标“盘中部分量”，不会把截至快照的成交量冒充全天量能。
-
-先执行保存脚本应在每个交易日收盘后完成；缺历史文件时可用 `--date YYYYMMDD` 指定日期。候选预计算运行时会拉取当日实时涨停池，但不会自行拉取、回补或生成昨日涨停池。
-
-日常运行使用 `--compact` 获取模型友好的单行 JSON，默认列前 30 个题材；需要审计完整题材和原始字段时使用 `--json`，去掉两者输出文本表。脚本返回的 `report_path` 是唯一报告路径，通常为：
+数据报告固定写入：
 
 ```text
-report/打板候选/<data_date>.md
+report/涨停复盘/数据/<data_date>.md
+report/涨停复盘/数据/JSON/<data_date>.json
 ```
 
-涨停池由 `save_limit_pool.py` 独立保存在 `report/涨停池/<date>.json`，已有文件不覆盖。SKILL 运行时只读取昨日文件；文件缺失时停止并提示先补存，不再自动使用接口昨日池。
+Markdown 数据报告给 SKILL 阅读；JSON 数据文件只给 CLI 处理，SKILL 不直接读取。`--compact` / `--json` 仅用于数据阶段审计；`--compact` 输出完整题材列表与全部当日涨停股的扁平化数据，`--json` 输出完整原始字段。决策阶段读取当前与最近 5 个交易日的 Markdown 数据报告、`compare-reports --date ...` 输出以及自行检索的消息面，决策报告写入：
 
-`data_date` 取行情实际日期，不取执行日期。凌晨、跨日或非交易日运行时，不得用本机日期改写报告文件名。
+```text
+report/涨停复盘/<data_date>.md
+```
 
-## 运行流程
+涨停池可由 `save-limit-pool` 独立保存在 `report/涨停池/<date>.json`，已有文件不覆盖；它不是生成单日数据报告的前置条件。
 
-1. 收盘后保存当日涨停池：
+跨日比较时显式调用：
 
 ```powershell
-python D:\github\hit-it\limit-hit\scripts\save_limit_pool.py
+limit-report\scripts\hit-it-cli.exe compare-reports `
+  --date YYYY-MM-DD `
+  --date YYYY-MM-DD `
+  --theme 题材
 ```
 
-2. 运行 SKILL 时拉取当日实时涨停池，并读取已保存的昨日池、计算题材和候选指标：
+`data_date` 取行情实际日期，不取执行日期。凌晨、跨日或非交易日运行时，不使用本机日期改写报告文件名。
+
+## 三阶段运行流程
+
+1. 生成固定模板的单日数据报告：
 
 ```powershell
-python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --compact
+limit-report\scripts\hit-it-cli.exe prepare-candidates --write-data-report
 ```
 
-3. 对入围题材定位概念板块：
+数据阶段会同时采集目标日全部题材对应的概念板块行情；单日数据报告包含当日市场、行业、最高板≥2的题材聚合、板块行情、全部涨停股量价与筹码和数据质量，不含其他交易日数据。
 
-```powershell
-python D:\github\hit-it\limit-hit\scripts\fetch_sector_boards.py --type concept --search 机器人 人工智能 --top 20 --json
-```
+2. 决策阶段读取：
 
-4. 下钻板块成分股，统计完整题材扩散：
+- 当前单日数据报告 `report/涨停复盘/数据/<data_date>.md`；
+- 历史单日数据报告 `report/涨停复盘/数据/<other_date>.md`，最多向前 5 个交易日；
+- `compare-reports --date ...` 按日期读取 `数据/JSON/<date>.json` 后生成的多日序列与相邻日接力反馈；
+- 模型自行搜索的新闻、公告与行业消息。
 
-```powershell
-python D:\github\hit-it\limit-hit\scripts\fetch_sector_leaders.py --board BK1145 --top 300 --json
-```
+决策阶段仅可显式调用 `compare-reports` 做跨日计算、调用 `fetch-news` 做消息检索，不直接读取 `数据/JSON/*.json`、涨停池 JSON 或旧复盘报告结论。消息必须记录标题、来源、时间与链接。
 
-板块榜必须检查 `downstream_supported`。腾讯 `pt02...`、F10 降级、分页不完整或跨源成分股时失败关闭，扩散分记“未获取”。成分股 `--top` 只限制展示，`diffusion` 来自完整扫描。
+3. 决策完成后按主报告模板写入 `report/涨停复盘/<data_date>.md`，并输出手机摘要。
 
-5. 对打板候选补历史、均线和筹码：
+## Cobra 命令
 
-```powershell
-python D:\github\hit-it\limit-hit\scripts\fetch_stock_metrics.py --codes sh600410,sz002491 --days 120 --workers 8 --json
-python D:\github\hit-it\limit-hit\scripts\prepare_candidates.py --stock sh600410 --json
-```
-
-6. 对少量候选补查消息、资金和股东结构：
-
-```powershell
-python D:\github\hit-it\limit-hit\scripts\fetch_news.py sh600410 --news 10 --ann 10 --json
-python D:\github\hit-it\limit-hit\scripts\fetch_capital_flow.py sh600410 --json
-python D:\github\hit-it\limit-hit\scripts\fetch_stock_structure.py sh600410 --json
-```
-
-一条命令可同时定位多个题材，复用同一份板块扫描结果。`prepare_candidates.py` 和取数脚本负责可复现的数据装配；模型负责核对行情时点、题材强度、个股结构、消息硬门槛和最终落盘。
-
-## leader-hit 快速开始
-
-查找沪深主板 20 元以下股票：
-
-```powershell
-python D:\github\hit-it\leader-hit\scripts\prepare_leader_candidates.py --price-max 20 --universe-only --compact
-```
-
-结构初筛（默认从低价主板中选快照预排序前 120 只，再拉历史行情）：
-
-```powershell
-python D:\github\hit-it\leader-hit\scripts\prepare_leader_candidates.py --price-max 20 --compact
-```
-
-判断指定股票：
-
-```powershell
-python D:\github\hit-it\leader-hit\scripts\prepare_leader_candidates.py --codes 600000,000001 --compact
-```
-
-输出固定状态为“建仓完成 / 洗盘中 / 待启动 / 启动初段 / 只观察 / 排除”。技术结构通过后，仍需核验精确概念、板块扩散、新闻和公告。
-
-## 脚本说明
-
-| 脚本 | 用途 |
+| 命令 | 用途 |
 |---|---|
-| `save_limit_pool.py` | 收盘后保存当日涨停池，支持 `--date YYYYMMDD` |
-| `prepare_candidates.py` | 预计算批量候选上下文；`--stock` 审视指定个股的报价、量价、筹码和持有条件 |
-| `fetch_limit_up.py` | 当日及昨日涨停、跌停、炸板池和昨日涨停今日表现；`--current-only` 供 SKILL 使用 |
-| `fetch_limit_up_history.py` | 保存脚本按指定日期回补历史涨停成功池 |
-| `fetch_stock_structure.py` | 概念归属、股东户数、日K与筹码推演 |
-| `fetch_stock_metrics.py` | 批量日K趋势、均线、量比、开盘差和筹码指标 |
-| `fetch_sector_boards.py` | 概念/行业板块行情榜，用于定位 BK 代码 |
-| `fetch_sector_leaders.py` | 板块成分股行情榜，用于判断题材扩散 |
-| `fetch_news.py` | 东方财富新闻与公告 |
-| `fetch_capital_flow.py` | 个股主力及超大单/大单/中单/小单资金流向 |
+| `save-limit-pool` | 独立保存指定交易日涨停池，支持 `--date YYYYMMDD` |
+| `prepare-candidates` | 汇总目标交易日当日数据，生成 Markdown 数据报告与供 CLI 使用的 JSON；`--compact` / `--json` 用于审计 |
+| `compare-reports` | 输入 2 至 6 个日期（当前日+向前最多 5 个交易日），按日期读取 JSON，计算多日序列与相邻日接力反馈 |
+| `fetch-limit-up` | 当日及昨日涨停、跌停、炸板池和昨日涨停今日表现；`--current-only` 供运行时使用 |
+| `fetch-limit-up-history` | 按指定日期回补历史涨停成功池 |
+| `fetch-stock-structure` | 概念归属、股东户数、日K与筹码推演 |
+| `fetch-stock-metrics` | 批量日K趋势、均线、量比、开盘差和筹码指标 |
+| `fetch-sector-boards` | 概念/行业板块行情榜 |
+| `fetch-sector-leaders` | 板块完整成分股行情与扩散统计 |
+| `fetch-news` | 东方财富新闻与公告 |
+| `fetch-capital-flow` | 个股主力及超大单/大单/中单/小单净流入 |
+| `fetch-quote` | 腾讯个股行情快照与日K |
 
-脚本不读取规则配置文件，也不接受 `--profile` 入参；所有规则常量直接位于运行脚本内。
-| `fetch_quote.py` | 腾讯个股行情快照与日K |
-| `fallback_sources.py` | 腾讯、新浪、东财 F10 等备用数据源 |
-| `http_util.py` | 强制直连的公共网络层 |
-| `leader-hit/scripts/prepare_leader_candidates.py` | 沪深主板低价股、日K、筹码、量能、箱体和左侧涨停结构初判 |
-| `leader-hit/scripts/market_data.py` | `leader-hit` 自带的行情、日K与筹码推演层 |
+每个子命令支持 `--help` 查看参数；数据类命令支持 `--json`，`fetch-sector-leaders` 额外支持 `--compact`。
 
 ## 数据口径
 
-- 涨停池主要来自东方财富 `push2ex`，涨停池不含 ST 与科创板。
-- 概念、股东户数和板块成分股使用东方财富 F10 口径。
-- 个股日K优先东方财富；不可用时回退腾讯，近似换手率必须标 `≈`。
-- 候选会输出 `metric_quality`；`degraded` 的筹码只能作为辅助证据，不能按精确值计分。
-- 板块行情优先东方财富；不可用时回退腾讯，板块代码和资金口径会不同。
+- 涨停池主要来自东方财富 `push2ex`，涨停池不含 ST 与科创板；这是数据源限制，不是程序二次筛选。
+- 题材使用精确概念聚合；单票题材与高板股票同样保留。
+- 个股日K优先东方财富；生产节点按顺序重试，节点错误或返回过期/周末数据时继续下一节点，全部不可用后回退腾讯；`push2test` 最近日K曾与涨停池冲突，不作为生产日K源。
+- 腾讯日K自带的原始换手率与成交额直接使用；只有字段缺失时才按当前流通股本近似并标 `≈`、质量标 `degraded`。
+- `metric_quality` 标记数据质量：`exact` 表示原始指标完整（不限东方财富或腾讯原始口径，来源单独记录）；`degraded` 表示备用源缺失字段或使用近似换手；`unavailable` 明确标缺失。
+- 板块行情优先东方财富；不可用时回退腾讯，板块代码与口径会不同。
 - 东财 `f109` 与 `f160` 整批同值时，10 日涨幅输出 `null`。
-- 个股资金流优先东方财富；不可用时回退新浪，拆分字段标“未获取”。
+- 个股主力净流入优先东方财富；不可用时回退新浪，拆分字段标“未获取”。
 - 历史涨停成功池可由同花顺回补，但不包含炸板池、跌停池和市场封板率；“几天几板”不是当前连板数。
-- 跨数据源数值不可放在同一比较表中混用，报告必须标注实际数据源与口径。
+- 不同口径数值不可混算；供应方信息只保留在 CLI 内部用于取数校验和排障，数据报告与复盘报告不展示行情来源。
 - 筹码分布是日K换手率衰减与三角分布推演值，不是券商原始筹码。
 
-接口未返回数据时使用 `None` 或 `-`，并标“未获取”；不得填 0，也不得用本机时间或最近一根K线冒充目标日数据。
+接口未返回数据时输出 `null` 或 `-`，并标“未获取”；不得填 0，也不得用本机时间或最近一根K线冒充目标日数据。
 
 ## 测试
 
-在项目根目录运行：
+在 `hit-it-cli` 模块目录运行：
 
 ```powershell
-python -m unittest discover -s tests -v
-python -m compileall -q limit-hit/scripts
+Push-Location hit-it-cli
+go test ./...
+go vet ./...
+Pop-Location
 ```
 
-涉及取数代码时，还应至少运行一次真实数据，并分别验证文本和 `--json` 输出可解析。
+涉及取数命令时，还应至少运行一次真实数据，并分别验证文本和 `--json` 输出可解析。
 
 ## 报告要求
 
 - 报告使用中文，数字进入表格，状态使用固定标记，不使用表情符号。
 - 报告固定包含“上游复用”“昨日涨停今日集体开盘”“次日 9:25 开盘退出复核”。
 - 报告必须写清数据日期、执行时间、盘中快照或收盘复盘口径。
-- 最终回复还需提供适合手机阅读的简短摘要。
+- 最终回复提供适合手机阅读的简短摘要。
 - 所有报告结尾必须写“不构成投资建议”。
 
-更完整的业务规则以 `limit-hit/SKILL.md` 及其 `references/` 为准；代码修改、测试和文档维护约束见 `AGENTS.md`。
+更完整的业务规则以 `limit-report/SKILL.md` 及其 `references/` 为准；代码修改、测试和文档维护约束见 `AGENTS.md`。

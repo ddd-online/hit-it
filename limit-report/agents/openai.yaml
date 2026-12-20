@@ -1,0 +1,4 @@
+interface:
+  display_name: "涨停复盘（limit-report）"
+  short_description: "按数据、决策、报告三阶段生成涨停复盘：先产出完整数据报告，再基于数据报告与消息面决策"
+  default_prompt: "使用 $limit-report 按数据 -> 决策 -> 报告生成涨停复盘，先生成目标日的 Markdown 数据报告和供 CLI 使用的 JSON，再只读取 Markdown 报告、按日期调用 compare-reports 计算 2 至 6 个日期的对比并检索消息面做判断"
